@@ -160,6 +160,11 @@ lint-frontend: ## Lint the frontend
 lint-contracts: ## Type-check EVM contract scripts and tests
 	$(NPM) --prefix $(EVM) run lint
 
+.PHONY: adr-validate
+adr-validate: ## Validate the ADR corpus in docs/adr (same check CI runs)
+	$(call step,Validating architecture decision records)
+	$(NODE) docs/adr/validate.mjs
+
 .PHONY: lint-packages
 lint-packages: ## Lint packages (PKG=name to narrow, e.g. PKG=types)
 	$(call timed,lint-packages,$(NPM) run lint:packages$(if $(PKG), -- --filter="$(call pkg_filter,$(PKG))"))
@@ -214,8 +219,8 @@ test-contracts-relayer: ## Run settlement proof relay Foundry tests
 	$(call timed,test-contracts-relayer,$(FORGE) test --root $(RELAYER))
 
 .PHONY: test-tooling
-test-tooling: ## Test repo tooling: Makefile, turbo config, docs index
-	$(NODE) --test scripts/*.test.mjs scripts/*/*.test.mjs
+test-tooling: ## Test repo tooling: Makefile, turbo config, docs index, ADR validator
+	$(NODE) --test scripts/*.test.mjs scripts/*/*.test.mjs docs/adr/validate.test.mjs
 
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down
