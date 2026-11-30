@@ -51,7 +51,7 @@
     "react": "^19.3.1",
     "react-day-picker": "^9.14.0",
     "react-dom": "^19.3.1",
-    "react-hook-form": "^7.68.0",
+    "react-hook-form": "^7.92.0",
     "react-markdown": "^10.1.0",
     "react-syntax-highlighter": "^16.1.2",
     "recharts": "^3.8.1",
