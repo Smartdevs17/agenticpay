@@ -12,6 +12,10 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Contributing](../CONTRIBUTING.md)
 - [Code owners and review rules](CODEOWNERS.md)
 
+## Architecture decisions
+
+- [Architecture decision records (ADRs)](adr/README.md) — how decisions are proposed, recorded and superseded, and the rules `make adr-validate` enforces in CI
+
 ## Payments and billing
 
 - [Chargeback management](CHARGEBACK_MANAGEMENT.md)

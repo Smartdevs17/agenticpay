@@ -64,6 +64,23 @@ cd contracts && cargo test
 cd contracts && cargo build --target wasm32-unknown-unknown --release
 ```
 
+## Architecture Decision Records
+
+Substantive architecture choices — a new payment rail or provider, a data-model
+or API contract change, a cross-cutting dependency, a security posture — are
+recorded as ADRs in `docs/adr/`. Copy `docs/adr/template.md` to
+`NNNN-short-title.md` with the next free number, fill it in, and open a pull
+request with the status `proposed`; an accepted decision is never rewritten,
+only superseded by a new record. CI validates every change under `docs/adr/`
+(`.github/workflows/adr-validate.yml`), and the same check runs locally:
+
+```bash
+make adr-validate                 # or: node docs/adr/validate.mjs
+```
+
+See [docs/adr/README.md](./docs/adr/README.md) for the format and the rules the
+validator enforces.
+
 ## Commit Message Format
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/) and
