@@ -60,7 +60,7 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.1",
     "viem": "^2.58.8",
-    "wagmi": "^3.7.11",
+    "wagmi": "^3.7.12",
     "workbox-background-sync": "^7.3.0",
     "workbox-cacheable-response": "^7.3.0",
     "workbox-expiration": "^7.3.0",
