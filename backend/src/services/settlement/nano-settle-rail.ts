@@ -136,15 +136,32 @@ export function isValidNanoAddress(address: string): boolean {
   return [...body].every((char) => NANO_ALPHABET.includes(char));
 }
 
-/** Convert a decimal XNO amount to raw (10^-30 XNO) units. */
+/**
+ * Convert a decimal XNO amount to raw (10^-30 XNO) units.
+ *
+ * The conversion starts from the shortest decimal form of the number (what
+ * `String(amountXno)` prints, e.g. `0.1`, `1e-7`, `1e+21`) and is exact from
+ * there. `toFixed(30)` is not used: it prints the binary approximation of the
+ * double (0.1 -> 0.100000000000000005551115123126, i.e. 5551115123126 raw too
+ * many) and switches to exponent notation from 1e21, which BigInt rejects.
+ * Amounts with digits below one raw are refused instead of being rounded.
+ */
 export function xnoToRaw(amountXno: number): bigint {
   if (!Number.isFinite(amountXno) || amountXno < 0) {
     throw new Error(`Invalid XNO amount: ${amountXno}`);
   }
-  const fixed = amountXno.toFixed(NANO_CONFIG.decimals);
-  const [whole, fraction = ''] = fixed.split('.');
-  const fractionPadded = fraction.padEnd(NANO_CONFIG.decimals, '0').slice(0, NANO_CONFIG.decimals);
-  return BigInt(whole) * NANO_CONFIG.rawPerXno + BigInt(fractionPadded);
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(amountXno));
+  if (!match) {
+    throw new Error(`Invalid XNO amount: ${amountXno}`);
+  }
+  const [, whole, fraction = '', exponent = '0'] = match;
+  // Decimal places of `whole + fraction` once the exponent is applied.
+  const places = fraction.length - Number(exponent);
+  const shift = NANO_CONFIG.decimals - places;
+  if (shift < 0) {
+    throw new Error(`Invalid XNO amount: ${amountXno} is not a whole number of raw`);
+  }
+  return BigInt(whole + fraction) * 10n ** BigInt(shift);
 }
 
 /** Convert raw units back to a decimal XNO number. */
