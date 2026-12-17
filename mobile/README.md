@@ -52,6 +52,18 @@ adding its variants plus a manifest entry; no loader changes are needed. PNG
 fallbacks keep non-AVIF clients working, and AVIF can be disabled globally or
 per request.
 
+## Fraud signal presentation
+
+`src/screens/fraud_signal.ts` validates incoming fraud signals and returns a
+small presentation model for the mobile UI. Scores are bounded to 0-1, signal
+categories and severity are allow-listed, and the recommended action is
+derived from severity (`monitor`, `review`, or `block`) rather than trusted
+from an API response.
+
+The matching receipt builder lives at `contracts/receipt_chain/fraud_signal.ts`.
+It hashes a stable, versioned field order so clients can verify the exact signal
+that was recorded. Run the focused tests with `make fraud-signal`.
+
 ## Validation
 
 - `node --experimental-strip-types --test mobile/src/lib/image.test.ts` — 9 tests covering manifest validation, format detection, srcset generation, DPR selection, deterministic ties, AVIF happy path, PNG fallback, total failure and capability overrides.
