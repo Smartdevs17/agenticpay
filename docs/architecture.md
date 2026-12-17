@@ -60,6 +60,7 @@ An Express.js REST API server that acts as the off-chain processing engine for A
 - **AI Work Verification**: The core feature that validates freelancer code submissions (e.g., GitHub repositories) against the initial project requirements using OpenAI.
 - **Bulk Operations and Invoicing**: Manages batch verifications and automatically generates invoices for completed projects.
 - **Scheduled Jobs**: Runs background tasks for system maintenance and monitoring of on-chain states via the Stellar Horizon API.
+- **Receipt Anchoring**: The receipt-anchor service hashes receipt batches into Merkle roots and links each batch entry to its predecessor. Chain verification checks entry order, receipt IDs, receipt contents, and entry hashes. Its current batch store is in-memory and is not durable across process restarts.
 
 ### 3. Smart Contracts (Soroban)
 Rust-based smart contracts deployed on the Stellar network to handle trustless and decentralized operations.
