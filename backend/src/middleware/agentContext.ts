@@ -11,6 +11,7 @@ import {
   type AgentCapability,
   type AgentLoaderOptions,
 } from '../lib/agentLoader.js';
+import { validateAgentId } from '../lib/inputValidators.js';
 
 export interface TokenBudget {
   readonly limit: number;
@@ -61,6 +62,7 @@ function createBudget(limit: number): TokenBudget {
 /**
  * Installs `req.agentContext`. An unauthenticated request leaves it unset so
  * handlers can distinguish "no agent" from "agent with zero capabilities".
+ * Validates agent IDs against fuzz-tested input constraints to prevent injection.
  */
 export function agentContext(
   loader: RequestScopedAgentLoader,
@@ -69,6 +71,11 @@ export function agentContext(
   return (req: AgentRequest, _res: unknown, next: () => void): void => {
     const agentId = options.agentIdOf(req);
     if (agentId) {
+      const validation = validateAgentId(agentId);
+      if (!validation.valid) {
+        throw new Error(`Invalid agent ID: ${validation.error}`);
+      }
+
       req.agentContext = {
         agentId,
         capabilities: () => loader.load(req, agentId),
