@@ -38,6 +38,15 @@ RESTful API mounted at `/api/v1/refunds-automated`.
 - Synchronous and asynchronous processing modes
 - Automatic retry for failed refunds (up to 3 attempts)
 
+The edge worker exposes `POST /api/v1/refund-workflow` for the developer
+portal's zero-configuration local loop. Send `{ "action": "evaluate",
+"evaluation": { ... } }` to evaluate a request, or
+`{ "action": "process", "refundId": "..." }` to enqueue an already-approved
+refund. The worker forwards the caller's authorization to the existing API and
+adds its request-bound service token; it does not bypass policy or approval
+checks. Local worker development defaults to `http://localhost:3001` when
+`API_BASE_URL` is unset.
+
 ### Policy Engine
 - Full refund window configuration (days since payment)
 - Auto-approval thresholds (amount-based)

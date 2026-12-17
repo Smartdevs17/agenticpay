@@ -217,6 +217,14 @@ test-contracts-relayer: ## Run settlement proof relay Foundry tests
 test-tooling: ## Test repo tooling: Makefile, turbo config, docs index
 	$(NODE) --test scripts/*.test.mjs scripts/*/*.test.mjs
 
+.PHONY: fraud-signal test-fraud-signal
+fraud-signal: test-fraud-signal ## Run focused fraud signal and receipt tests
+
+test-fraud-signal: ## Test mobile fraud signal models and receipt hashing
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/mobile/src/screens/fraud_signal.test.ts \
+		$(CURDIR)/contracts/receipt_chain/fraud_signal.test.ts
+
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down
 	$(call require,$(DOCKER),install Docker Desktop or Docker Engine)

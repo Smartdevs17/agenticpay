@@ -46,6 +46,9 @@ export interface Env extends ServiceAuthEnv {
   JWT_SECRET: string;
   API_BASE_URL: string;
   SOROBAN_RPC_URL?: string;
+  RISK_SCORE_TOKEN_PRIVATE_KEY?: string;
+  RISK_SCORE_TOKEN_KEY_ID?: string;
+  RISK_SCORE_TOKEN_TTL_SECONDS?: string;
 }
 
 // Scopes the backend must allow for this worker's key (#1474).
@@ -114,7 +117,8 @@ type RouteHandler = (
   request: Request,
   env: Env,
   url: URL,
-  userId: string | null
+  userId: string | null,
+  roles: readonly string[],
 ) => Promise<Response>;
 
 // Cache of already-loaded handlers (execution context reuse across requests)
@@ -128,6 +132,24 @@ const handlerCache = new Map<string, RouteHandler>();
 function getHandler(routeKey: string): RouteHandler {
   const cached = handlerCache.get(routeKey);
   if (cached) return cached;
+
+  if (routeKey === 'refund-workflow') {
+    const handler: RouteHandler = async (request, env) => {
+      const { handleRefundWorkflow } = await import('./handlers/refund_workflow/index');
+      return handleRefundWorkflow(request, env);
+    };
+    handlerCache.set(routeKey, handler);
+    return handler;
+  }
+
+  if (routeKey === 'risk-score') {
+    const handler: RouteHandler = async (request, env, _url, userId, roles) => {
+      const { handleRiskScore } = await import('./handlers/risk_score/index');
+      return handleRiskScore(request, env, userId, roles);
+    };
+    handlerCache.set(routeKey, handler);
+    return handler;
+  }
 
   // Default handler: proxy to backend API
   const handler: RouteHandler = async (request, env, url, _userId) => {
@@ -160,6 +182,8 @@ function getHandler(routeKey: string): RouteHandler {
 function classifyRoute(path: string): string {
   if (path === '/health' || path === '/ready') return 'health';
   if (path.startsWith('/api/v1/cold-start')) return 'cold-start';
+  if (path === '/api/v1/refund-workflow') return 'refund-workflow';
+  if (path === '/api/v1/risk-score/sign') return 'risk-score';
   if (path.startsWith('/api/v1/verification')) return 'verification';
   if (path.startsWith('/api/v1/invoice')) return 'invoice';
   if (path.startsWith('/api/v1/stellar')) return 'stellar';
@@ -299,11 +323,13 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   // ── Auth ────────────────────────────────────────────────────────────────────
   const authHeader = request.headers.get('authorization');
   let userId: string | null = null;
+  let roles: readonly string[] = [];
 
   if (authHeader?.startsWith('Bearer ')) {
     const token = authHeader.slice(7);
     const session = await validateJwt(token, env);
     userId = session?.userId ?? null;
+    roles = Array.isArray(session?.roles) ? session.roles : [];
   }
 
   // ── Rate limiting ───────────────────────────────────────────────────────────
@@ -379,7 +405,7 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
   const handler = getHandler(routeKey);
 
   try {
-    const apiResponse = await handler(request, env, url, userId);
+    const apiResponse = await handler(request, env, url, userId, roles);
     const responseBody = await apiResponse.text();
     const statusCode = apiResponse.status;
 
