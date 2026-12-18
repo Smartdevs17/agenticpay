@@ -284,6 +284,26 @@ model AuditLog {
   @@map("audit_logs")
 }
 
+model EscalationPath {
+  id               String   @id @default(uuid())
+  tenantId         String   @map("tenant_id")
+  issueType        String
+  severity         String
+  currentLevel     String
+  targetLevel      String
+  triggeredAt      DateTime @default(now()) @map("triggered_at")
+  resolvedAt       DateTime?
+  triggerReason    String
+  resolutionNotes  String?
+  isActive         Boolean  @default(true) @map("is_active")
+  resolvedBy       String?
+  metadata         Json?
+
+  @@index([tenantId, issueType, severity])
+  @@index([tenantId, isActive])
+  @@map("escalation_paths")
+}
+
 model GasEstimate {
   id              String   @id @default(uuid())
   network         String   @unique
