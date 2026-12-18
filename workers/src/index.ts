@@ -49,6 +49,8 @@ export interface Env extends ServiceAuthEnv {
   RISK_SCORE_TOKEN_PRIVATE_KEY?: string;
   RISK_SCORE_TOKEN_KEY_ID?: string;
   RISK_SCORE_TOKEN_TTL_SECONDS?: string;
+  WEBHOOK_DELIVERY_GRANT_SECRET?: string;
+  WEBHOOK_DELIVERY_BACKEND_TOKEN?: string;
 }
 
 // Scopes the backend must allow for this worker's key (#1474).
@@ -353,6 +355,14 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         'X-RateLimit-Reset': String(Math.ceil(rateLimitResult.resetAt / 1000)),
       }
     );
+  }
+
+  // ── Webhook delivery job (#1831) ───────────────────────────────────────────
+  // Authenticated by the portal's step-up grant rather than a user JWT; the
+  // job verifies the grant itself and its responses are never edge-cached.
+  if (path === '/api/v1/webhook-delivery') {
+    const { runWebhookDeliveryJob } = await import('./jobs/webhook_delivery');
+    return runWebhookDeliveryJob(request, env);
   }
 
   // ── Auth guard for non-public paths ────────────────────────────────────────

@@ -162,3 +162,66 @@ budget.
 — 14 tests covering manifest validation, budget planning, cache/dedupe,
 timing and byte metrics, retry, terminal failure and reset, render errors,
 and source guards that keep heavyweight charts out of the boundary module.
+
+## Webhook delivery behind step-up WebAuthn
+
+`POST /webhook_delivery` replays or discards a dead-lettered webhook:
+`{ "action": "replay" | "discard", "deliveryId": "<id>" }`, with a body of at
+most 1 KB and no unknown keys. The route requires an operator session plus a
+fresh step-up WebAuthn assertion (`requireAdminApi`). Without the assertion it
+returns 401/403 before the body is read.
+
+For an authorized request, the portal mints a 60-second HMAC grant bound to:
+
+- the operator, the WebAuthn credential and the step-up session;
+- the step-up time;
+- the action and the delivery ID;
+- a unique `jti`.
+
+It sends the grant to the edge worker as `Authorization: StepUp <grant>`. The
+worker (`workers/src/jobs/webhook_delivery.ts`) checks the following, and only
+then calls the backend DLQ endpoint:
+
+- the signature, issuer and audience;
+- expiry, issue time (30 s clock skew) and a lifetime of at most 120 s;
+- step-up age of at most 5 minutes;
+- that the grant's action and delivery ID match the body;
+- that the `jti` has not been used (stored in KV).
+
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `WEBHOOK_DELIVERY_JOB_URL` | portal | Worker URL, e.g. `https://edge.example.com/api/v1/webhook-delivery` |
+| `WEBHOOK_DELIVERY_GRANT_SECRET` | portal and worker | Shared HMAC key, at least 32 characters |
+| `WEBHOOK_DELIVERY_BACKEND_TOKEN` | worker | Bearer token for the backend DLQ API |
+
+If either portal variable is missing, the route returns 503 (fail closed). It
+logs `webhook_delivery.authorized`, `webhook_delivery.rejected` and
+`webhook_delivery.failed` as security events, and the worker logs one
+`webhook_delivery.job` line per call. Rotate the grant secret on both sides
+together. Grants live for 60 s, so in-flight requests fail for at most that
+long.
+
+## Provider routing and abuse reports
+
+The rules are in `packages/plan-dsl/README.md`.
+
+| Endpoint | Gate | Purpose |
+| --- | --- | --- |
+| `POST /provider_routing/plans` | step-up WebAuthn | Publish a tenant plan `{ tenantId, source }` |
+| `POST /provider_routing/resolve` | operator session | Resolve `{ tenantId, payment }` to providers |
+| `POST /provider_routing/abuse-reports` | operator session | File `{ tenantId, providerId, category, description, evidenceUrls? }`. The reporter is the session operator. |
+
+`PROVIDER_ROUTING_SCOPES` lists each tenant's allowed providers
+(`tenant-a:soroban,evm;tenant-b:credit`). When it is unset, every routing
+request is refused. Plans, reports and quarantines are kept in memory per
+instance.
+
+## Ledger write client
+
+`components/ledger_write.ts` exports `writeLedgerEntry(input)`. It fetches a
+single-use nonce from `/api/v1/ledger/nonces` and spends it on
+`/api/v1/ledger/entries`. If the nonce has expired or is unknown, it retries
+once with a new one. A replayed write returns `{ status: 'already-written' }`
+instead of creating a duplicate entry. See `backend/docs/LEDGER_WRITE.md`.
+
+Run `make test-hardening` to run the tests for all three.

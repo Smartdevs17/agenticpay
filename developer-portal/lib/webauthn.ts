@@ -420,7 +420,10 @@ export type SecurityEventName =
   | 'webauthn.registration_failed'
   | 'webauthn.authentication_started'
   | 'webauthn.step_up_issued'
-  | 'webauthn.authentication_failed';
+  | 'webauthn.authentication_failed'
+  | 'webhook_delivery.authorized'
+  | 'webhook_delivery.rejected'
+  | 'webhook_delivery.failed';
 
 export interface SecurityEvent {
   name: SecurityEventName;
