@@ -32,6 +32,7 @@ import { relayerRouter } from './relayer.js';
 import { paymentQueueRouter } from './payment-queue.js';
 import { splitsRouter } from './splits.js';
 import { refundsRouter } from './refunds.js';
+import { ledgerWriteRouter } from './ledger-write.js';
 import allowancesRouter from './allowances.js';
 import { payoutsRouter } from './payouts.js';
 import { reportsRouter } from './reports.js';
@@ -172,6 +173,7 @@ export function createApiV1Router(options: CreateApiV1RouterOptions = {}): Route
   router.use('/queue/payments', paymentQueueRouter);
   router.use('/splits', splitsRouter);
   router.use('/refunds', refundsRouter);
+  router.use('/ledger', ledgerWriteRouter);
   router.use('/allowances', allowancesRouter);
   router.use('/payouts', payoutsRouter);
   router.use('/reports', reportsRouter);
