@@ -61,9 +61,9 @@ const CATEGORY_MAX_BYTES: Record<UploadCategory, number> = {
 };
 
 const CATEGORY_ALLOWED_TYPES: Record<UploadCategory, string[]> = {
-  kyc: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
-  dispute: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4'],
-  general: ['image/jpeg', 'image/png', 'image/gif', 'application/pdf', 'text/plain'],
+  kyc: ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'application/pdf'],
+  dispute: ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'application/pdf', 'video/mp4'],
+  general: ['image/jpeg', 'image/png', 'image/gif', 'image/avif', 'application/pdf', 'text/plain'],
 };
 
 /** Magic byte signatures — offset 0 unless noted. */
@@ -72,6 +72,7 @@ const MAGIC_SIGNATURES: Array<{ mimes: string[]; magic: number[]; offset?: numbe
   { mimes: ['image/png'], magic: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
   { mimes: ['image/gif'], magic: [0x47, 0x49, 0x46, 0x38] },
   { mimes: ['image/webp'], magic: [0x52, 0x49, 0x46, 0x46], offset: 0 },
+  { mimes: ['image/avif'], magic: [0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66], offset: 4 },
   { mimes: ['application/pdf'], magic: [0x25, 0x50, 0x44, 0x46] },
   { mimes: ['application/zip', 'application/x-zip-compressed'], magic: [0x50, 0x4b, 0x03, 0x04] },
   { mimes: ['video/mp4'], magic: [0x66, 0x74, 0x79, 0x70], offset: 4 },

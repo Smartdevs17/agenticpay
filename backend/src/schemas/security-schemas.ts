@@ -131,8 +131,8 @@ export const SecuritySchemas = {
   // File upload schemas
   upload: {
     avatar: z.object({
-      filename: z.string().regex(/^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|gif|webp)$/i, 'Invalid image format'),
-      mimetype: z.enum(['image/jpeg', 'image/png', 'image/gif', 'image/webp']),
+      filename: z.string().regex(/^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|gif|webp|avif)$/i, 'Invalid image format'),
+      mimetype: z.enum(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif']),
       size: z.number().max(5 * 1024 * 1024, 'Avatar size cannot exceed 5MB')
     }),
 
@@ -271,6 +271,7 @@ export const CustomValidators = {
       'png': ['image/png'],
       'gif': ['image/gif'],
       'webp': ['image/webp'],
+      'avif': ['image/avif'],
       'pdf': ['application/pdf'],
       'doc': ['application/msword'],
       'docx': ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
