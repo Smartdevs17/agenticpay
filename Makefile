@@ -225,6 +225,26 @@ test-fraud-signal: ## Test mobile fraud signal models and receipt hashing
 		$(CURDIR)/mobile/src/screens/fraud_signal.test.ts \
 		$(CURDIR)/contracts/receipt_chain/fraud_signal.test.ts
 
+.PHONY: hardening test-hardening test-capability-negotiation
+hardening: test-hardening test-capability-negotiation ## Run the ledger, webhook, capability and routing hardening suites
+
+test-hardening: ## Test ledger replay guard, webhook step-up, capability signing and provider routing
+	$(NPM) --prefix backend run test -- src/services/__tests__/ledger_write.test.ts src/routes/__tests__/ledger-write.test.ts
+	$(NPM) --prefix developer-portal run test -- app/webhook_delivery app/provider_routing components/__tests__/ledger_write.test.ts
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/workers/src/jobs/webhook_delivery.test.ts \
+		$(CURDIR)/contracts/batch_payout/capability_negotiation.test.ts \
+		$(CURDIR)/packages/plan-dsl/provider_routing.test.ts
+
+test-capability-negotiation: ## Run the signed capability negotiation Foundry tests, fuzz included
+	$(call require,$(FORGE),install Foundry via https://getfoundry.sh)
+	cd contracts && FOUNDRY_SRC=escrow/capability_negotiation \
+		FOUNDRY_TEST=test/foundry/capability_negotiation \
+		FOUNDRY_SCRIPT=escrow/capability_negotiation \
+		FOUNDRY_OUT=out/capability_negotiation \
+		FOUNDRY_CACHE_PATH=out/capability_negotiation-cache \
+		$(FORGE) test
+
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down
 	$(call require,$(DOCKER),install Docker Desktop or Docker Engine)
