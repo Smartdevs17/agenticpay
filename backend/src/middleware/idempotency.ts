@@ -10,8 +10,8 @@ interface CacheEntry {
   fingerprint: string;
 }
 
-/** In-flight request tracker — prevents two concurrent calls with same key racing each other. */
-const inFlight = new Map<string, boolean>();
+/** In-flight request tracker: maps cache key to the fingerprint of the request being processed. */
+const inFlight = new Map<string, string>();
 
 /** Completed response cache keyed by `METHOD:URL:idempotency-key`. */
 const idempotencyCache = new Map<string, CacheEntry>();
@@ -107,7 +107,17 @@ export const idempotency = (ttl: number = DEFAULT_TTL, maxEntries: number = DEFA
     }
 
     // --- Collision detection: same key already in-flight ---
-    if (inFlight.get(cacheKey)) {
+    const pendingFingerprint = inFlight.get(cacheKey);
+    if (pendingFingerprint !== undefined) {
+      // Same key, different body, still running: report the reuse mismatch rather than
+      // a generic in-use error, so the caller knows the key must not be retried with this body.
+      if (pendingFingerprint !== fingerprint) {
+        return res.status(409).json({
+          error: 'idempotency_key_reuse_mismatch',
+          message:
+            'This Idempotency-Key is already in use with a different request body. Use a new key for a different request.',
+        });
+      }
       return res.status(409).json({
         error: 'idempotency_key_in_use',
         message:
@@ -115,7 +125,7 @@ export const idempotency = (ttl: number = DEFAULT_TTL, maxEntries: number = DEFA
       });
     }
 
-    inFlight.set(cacheKey, true);
+    inFlight.set(cacheKey, fingerprint);
 
     // Intercept res.json to persist the final response
     const originalJson = res.json.bind(res);
