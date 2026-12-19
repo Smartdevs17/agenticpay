@@ -32,6 +32,8 @@ export interface HttpClientConfig {
   auth?: AuthConfig;
   retryConfig?: RetryOptions;
   requestIdHeader?: string;
+  /** When set, requests to any host not in this list are refused before they leave the process. Empty denies all. */
+  allowedHosts?: string[];
 }
 
 export interface RequestOptions {
@@ -106,9 +108,13 @@ export class HttpClient {
   private readonly auth?: AuthConfig;
   private readonly retryConfig: RetryOptions;
   private readonly requestIdHeader: string;
+  private readonly allowedHosts?: ReadonlySet<string>;
 
   constructor(config: HttpClientConfig = {}) {
     this.baseUrl = config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : '';
+    this.allowedHosts = config.allowedHosts
+      ? new Set(config.allowedHosts.map((host) => host.toLowerCase()))
+      : undefined;
     this.defaultTimeoutMs = config.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (typeof config.headers === 'function') {
       this.headerFactory = config.headers;
@@ -124,6 +130,19 @@ export class HttpClient {
       retryAllMethods: config.retryConfig?.retryAllMethods ?? false,
     };
     this.requestIdHeader = config.requestIdHeader ?? 'x-request-id';
+  }
+
+  private assertEgressAllowed(url: string): void {
+    if (!this.allowedHosts) return;
+    let host: string;
+    try {
+      host = new URL(url).hostname.toLowerCase();
+    } catch {
+      throw new Error(`Egress refused: could not determine destination host for ${url}`);
+    }
+    if (!this.allowedHosts.has(host)) {
+      throw new Error(`Egress refused: ${host} is not on the allow-list`);
+    }
   }
 
   private async resolveAuthHeader(): Promise<Record<string, string>> {
@@ -170,6 +189,7 @@ export class HttpClient {
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const method = (options.method || 'GET').toUpperCase();
     const url = this.buildFullUrl(path, options.params);
+    this.assertEgressAllowed(url);
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
 
     // Resolve static and dynamic headers

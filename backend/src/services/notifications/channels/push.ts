@@ -4,8 +4,46 @@ export interface PushSendResult {
   error?: string;
 }
 
+import {
+  createTamperChainEntry,
+  TAMPER_CHAIN_GENESIS_HASH,
+  verifyTamperChain,
+  type TamperChainEntry,
+  type TamperChainVerificationResult,
+} from '../../../lib/tamperChain.js';
+
 export class PushChannel {
+  private readonly deliveryLog: TamperChainEntry[] = [];
+
   async send(userId: string, title: string, body: string, data?: Record<string, unknown>): Promise<PushSendResult> {
+    const result = await this.deliver(userId, title, body, data);
+    const previousHash = this.deliveryLog.at(-1)?.hash ?? TAMPER_CHAIN_GENESIS_HASH;
+    this.deliveryLog.push(
+      createTamperChainEntry(
+        {
+          timestamp: Date.now(),
+          actor: 'push',
+          action: 'push.send',
+          resource: 'user',
+          resourceId: userId,
+          details: { success: result.success, messageId: result.messageId, error: result.error },
+        },
+        this.deliveryLog.length + 1,
+        previousHash,
+      ),
+    );
+    return result;
+  }
+
+  getDeliveryLog(): readonly TamperChainEntry[] {
+    return this.deliveryLog;
+  }
+
+  verifyDeliveryLog(): TamperChainVerificationResult {
+    return verifyTamperChain(this.deliveryLog);
+  }
+
+  private async deliver(userId: string, title: string, body: string, data?: Record<string, unknown>): Promise<PushSendResult> {
     try {
       let pushService: any;
       try {

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { asyncHandler, AppError } from '../middleware/errorHandler.js';
-import { getRotationService } from '../config/credential-rotation.js';
+import { getRotationService, verifyRotationIntent } from '../config/credential-rotation.js';
 import type { CredentialKind, RotationPolicy } from '../config/credential-rotation.js';
 
 export const credentialRotationRouter = Router();
@@ -42,10 +42,27 @@ credentialRotationRouter.post(
 credentialRotationRouter.post(
   '/:label/rotate',
   asyncHandler(async (req, res) => {
-    const { overlapMs, performedBy } = req.body as { overlapMs?: number; performedBy?: string };
-    const result = await getRotationService().rotate(req.params.label, {
+    const { overlapMs, performedBy, intent } = req.body as {
+      overlapMs?: number;
+      performedBy?: string;
+      intent?: { timestamp?: unknown; signature?: unknown };
+    };
+    const actor = performedBy ?? 'api';
+    const label = req.params.label;
+    const signedIntent = typeof intent?.signature === 'string' && typeof intent.timestamp === 'number'
+      ? verifyRotationIntent(process.env.ROTATION_INTENT_SECRET, {
+          label,
+          performedBy: actor,
+          timestamp: intent.timestamp,
+          signature: intent.signature,
+        })
+      : false;
+    if (!signedIntent) {
+      throw new AppError(401, 'A valid signed rotation intent is required', 'INVALID_ROTATION_INTENT');
+    }
+    const result = await getRotationService().rotate(label, {
       overlapMs,
-      performedBy: performedBy ?? 'api',
+      performedBy: actor,
       eventType: 'manual',
     });
 

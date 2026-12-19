@@ -10,7 +10,7 @@
  * - Integration with HashiCorp Vault secrets manager
  */
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -75,6 +75,30 @@ const EMERGENCY_OVERLAP_MS = 0;
 
 function hashSecret(value: string): string {
   return createHash('sha256').update(value).digest('hex');
+}
+
+export const ROTATION_INTENT_MAX_SKEW_MS = 5 * 60 * 1000;
+
+export interface RotationIntent {
+  label: string;
+  performedBy: string;
+  timestamp: number;
+  signature: string;
+}
+
+export function signRotationIntent(secret: string, intent: Omit<RotationIntent, 'signature'>): string {
+  return createHmac('sha256', secret)
+    .update(`${intent.label}\n${intent.performedBy}\n${intent.timestamp}`)
+    .digest('hex');
+}
+
+/** Fails closed: no secret configured, a stale timestamp, or a signature that does not match all reject. */
+export function verifyRotationIntent(secret: string | undefined, intent: RotationIntent, now = Date.now()): boolean {
+  if (!secret) return false;
+  if (!Number.isFinite(intent.timestamp) || Math.abs(now - intent.timestamp) > ROTATION_INTENT_MAX_SKEW_MS) return false;
+  const expected = Buffer.from(signRotationIntent(secret, intent), 'hex');
+  const actual = Buffer.from(intent.signature, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 function generateSecret(kind: CredentialKind): string {
