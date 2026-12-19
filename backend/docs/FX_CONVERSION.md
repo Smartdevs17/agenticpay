@@ -29,8 +29,10 @@ means:
 
 1. If `base === quote`, returns an identity rate of `1` without touching
    storage or the fetcher.
-2. Looks for a cached row where `expiresAt > now`. If found, returns it
-   (no fetch).
+2. Checks the service's in-process incremental cache, then looks for a cached
+   row where `expiresAt > now`. If found, returns it (no database write or
+   provider fetch). Concurrent misses for the same pair share one lookup and
+   fetch.
 3. Otherwise calls the injected `fetchRate(base, quote)`, validates the
    result (`> 0`, finite), evaluates rate alerts for the pair (see below)
    against the previously-cached rate, stores the new rate as a fresh
@@ -38,6 +40,12 @@ means:
 
 Default TTL is **5 minutes** (`DEFAULT_TTL_MS` in `fx-service.ts`), overridable
 per-instance via `new FxService({ ttlMs })`.
+The in-process cache is bounded by the rate's `expiresAt`; each service
+instance may therefore reuse its own cached rate until that timestamp. Rate
+history remains persisted as before. Repeated conversions of the same amount
+and pair are also memoized until the next UTC minute boundary or the rate's
+expiry, whichever comes first. A newly stored rate invalidates memoized
+conversions for its currency pair.
 
 ### Postgres vs. in-memory fallback
 
