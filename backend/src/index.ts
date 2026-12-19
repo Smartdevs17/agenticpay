@@ -32,6 +32,7 @@ import { apiVersionsRouter } from './routes/api-versions.js';
 import { webhookHandlersRouter } from './routes/webhookHandlers.js';
 import { webhookJsonParser } from './middleware/webhookVerification.js';
 import { createDirectDebitMandateRouter } from './webhooks/direct_debit_mandate/router.js';
+import { createPayoutQueueWebhookRouter } from './webhooks/payout_queue.js';
 import { serviceAuthentication } from './middleware/serviceAuth.js';
 import { startJobs, getJobScheduler } from './jobs/index.js';
 import { batchProcessor } from './services/batch.js';
@@ -316,6 +317,8 @@ const apiV1Router = createApiV1Router({ invoiceLimiter });
 app.use('/api/v1', ipAllowlistMiddleware(), apiV1Router);
 
 app.use('/api/v1/notifications', notificationsRouter);
+// Payout queue admission from the edge worker (#1790); rules shared with contracts/batch_payout/payout_queue.
+app.use('/api/v1/payout-queue', createPayoutQueueWebhookRouter().router);
 app.use('/api/v1/instamojo', instamojoRouter);
 app.use('/api/v1/razorpay', razorpayRouter);
 app.use('/api/v1/audit', auditRouter);
