@@ -63,7 +63,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Audit logging](security/audit-logging.md)
 - [Provider credentials encryption](security/provider-credentials-encryption.md)
 - [KYC document encryption at rest](security/kyc-document-encryption.md)
-- [KYC packet webhook and persistence boundary](../backend/src/webhooks/KYC_packet/README.md)
+- [KYC packet webhook, persistence boundary and resumable progress](../backend/src/webhooks/KYC_packet/README.md)
 - [API key rotation server actions](../backend/src/events/API_key_rotation/README.md)
 - [Webhook replay receipts](security/webhook-replay-receipts.md)
 - [Webhook delivery step-up](../developer-portal/README.md#webhook-delivery-behind-step-up-webauthn)
