@@ -38,6 +38,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [FX conversion with idempotent delivery](FX_CONVERSION.md)
 - [Discount coupons and webhook fan-out](DISCOUNT_COUPON.md)
 - [PCI vault entry](PCI_VAULT_ENTRY.md)
+- [Mobile transaction search index with signed audit trail](../mobile/src/features/transaction_search_index/README.md)
 - [Payout approvals](PAYOUT_APPROVALS.md)
 - [Payout idempotency](PAYOUT_IDEMPOTENCY.md)
 - [Payout reliability](PAYOUT_RELIABILITY.md)
