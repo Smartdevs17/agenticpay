@@ -53,3 +53,10 @@ shares the same priority order and normalization rules.
 
 - `backend/src/events/tax_jurisdiction_mapping/index.test.ts`
 - `ml-service/tests/test_tax_jurisdiction_mapping.py` (`python3 -m unittest`)
+
+## Mapping plans
+
+How a resolved jurisdiction is taxed (tax type, rate, reverse charge) is set
+per tenant with a mapping plan, published through the developer portal and
+delivered idempotently to downstream targets. See
+[`packages/plan-dsl/tax_jurisdiction_mapping`](../packages/plan-dsl/tax_jurisdiction_mapping/README.md).

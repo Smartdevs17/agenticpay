@@ -36,6 +36,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Memo attachment normalisation and review queue](../workers/src/handlers/memo_attachment/README.md)
 - [Tax jurisdiction mapping: secret rotation runbook](../contracts/receipt_chain/tax_jurisdiction_mapping/RUNBOOK.md)
 - [Tax jurisdiction normalization for payment events](TAX_JURISDICTION_MAPPING.md)
+- [Tax jurisdiction mapping plans with idempotent delivery](../packages/plan-dsl/tax_jurisdiction_mapping/README.md)
 - [FX conversion with idempotent delivery](FX_CONVERSION.md)
 - [Discount coupons and webhook fan-out](DISCOUNT_COUPON.md)
 - [PCI vault entry](PCI_VAULT_ENTRY.md)
