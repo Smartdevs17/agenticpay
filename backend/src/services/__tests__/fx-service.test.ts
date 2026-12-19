@@ -2,12 +2,18 @@
 // Runs against the in-memory fallback path (no DATABASE_URL set), matching
 // how this repo's test suite runs by default.
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FxService } from '../fx/fx-service.js';
+
+vi.mock('../../lib/prisma.js', () => ({ prisma: {} }));
 
 describe('FxService', () => {
   beforeEach(() => {
     delete process.env.DATABASE_URL;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   describe('rate caching / TTL', () => {
@@ -40,6 +46,27 @@ describe('FxService', () => {
         expect(first.value.rate).toBe(1.1);
         expect(second.value.rate).toBe(1.2);
       }
+    });
+
+    it('coalesces concurrent cache misses into one rate fetch', async () => {
+      let resolveFetch!: (rate: number) => void;
+      const fetchRate = vi.fn(
+        () =>
+          new Promise<number>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      );
+      const service = new FxService({ fetchRate });
+
+      const firstPromise = service.getRate('USD', 'EUR');
+      const secondPromise = service.getRate('usd', 'eur');
+      await Promise.resolve();
+      resolveFetch(1.25);
+      const [first, second] = await Promise.all([firstPromise, secondPromise]);
+
+      expect(fetchRate).toHaveBeenCalledTimes(1);
+      expect(first.ok && second.ok).toBe(true);
+      if (first.ok && second.ok) expect(first.value.id).toBe(second.value.id);
     });
 
     it('returns an identity rate of 1 for same-currency pairs without fetching', async () => {
@@ -80,6 +107,44 @@ describe('FxService', () => {
       const result = await service.convert(-10, 'USD', 'EUR');
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.code).toBe('VALIDATION_ERROR');
+    });
+
+    it('memoizes the same conversion until the next minute', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:10.000Z'));
+      const service = new FxService({ fetchRate: vi.fn().mockResolvedValue(2) });
+      const getRate = vi.spyOn(service, 'getRate');
+
+      const first = await service.convert(50, 'usd', 'eur');
+      const second = await service.convert(50, 'USD', 'EUR');
+
+      expect(first.ok && second.ok).toBe(true);
+      expect(getRate).toHaveBeenCalledTimes(1);
+      if (first.ok) first.value.convertedAmount = -1;
+      const third = await service.convert(50, 'USD', 'EUR');
+      if (third.ok) expect(third.value.convertedAmount).toBe(100);
+
+      vi.advanceTimersByTime(60_000);
+      await service.convert(50, 'USD', 'EUR');
+      expect(getRate).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not reuse a memoized conversion after its rate expires', async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:10.000Z'));
+      const fetchRate = vi.fn().mockResolvedValueOnce(2).mockResolvedValueOnce(3);
+      const service = new FxService({ ttlMs: 1_000, fetchRate });
+
+      const first = await service.convert(10, 'USD', 'EUR');
+      vi.advanceTimersByTime(1_001);
+      const second = await service.convert(10, 'USD', 'EUR');
+
+      expect(first.ok && second.ok).toBe(true);
+      if (first.ok && second.ok) {
+        expect(first.value.convertedAmount).toBe(20);
+        expect(second.value.convertedAmount).toBe(30);
+      }
+      expect(fetchRate).toHaveBeenCalledTimes(2);
     });
   });
 

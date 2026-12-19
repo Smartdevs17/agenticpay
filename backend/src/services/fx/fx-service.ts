@@ -69,6 +69,9 @@ export interface FxServiceOptions {
 
 const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const DEFAULT_SOURCE_LABEL = 'mock-static-table';
+const CONVERSION_CACHE_MINUTE_MS = 60 * 1000;
+const MAX_RATE_CACHE_ENTRIES = 1000;
+const MAX_CONVERSION_CACHE_ENTRIES = 1000;
 
 /**
  * PLACEHOLDER rate source — a small deterministic static table for common
@@ -139,6 +142,13 @@ export class FxService extends BaseService {
   // service (and anything built on it) is testable without Postgres.
   private memRates: FxRateRecord[] = [];
   private memAlerts: FxRateAlertRecord[] = [];
+  private rateCache = new Map<string, FxRateRecord>();
+  private inFlightRates = new Map<string, Promise<Result<FxRateRecord>>>();
+  private conversionCache = new Map<
+    string,
+    { conversion: FxConversion; expiresAtMs: number; baseCurrency: string; quoteCurrency: string }
+  >();
+  private conversionCacheMinute: number | null = null;
 
   constructor(options: FxServiceOptions = {}) {
     super();
@@ -155,6 +165,10 @@ export class FxService extends BaseService {
   resetForTests(): void {
     this.memRates = [];
     this.memAlerts = [];
+    this.rateCache.clear();
+    this.inFlightRates.clear();
+    this.conversionCache.clear();
+    this.conversionCacheMinute = null;
   }
 
   // ---------------------------------------------------------------------
@@ -190,32 +204,62 @@ export class FxService extends BaseService {
       });
     }
 
-    const cached = await this.findFreshCached(b, q, now);
+    const key = JSON.stringify([b, q]);
+    const cachedInMemory = this.rateCache.get(key);
+    if (cachedInMemory && cachedInMemory.expiresAt.getTime() > now.getTime()) {
+      return this.ok(cachedInMemory);
+    }
+    this.rateCache.delete(key);
+
+    const inFlight = this.inFlightRates.get(key);
+    if (inFlight) return inFlight;
+
+    const pending = this.loadRate(b, q, now);
+    this.inFlightRates.set(key, pending);
+    try {
+      const result = await pending;
+      if (result.ok) this.cacheRate(key, result.value);
+      return result;
+    } finally {
+      if (this.inFlightRates.get(key) === pending) this.inFlightRates.delete(key);
+    }
+  }
+
+  private async loadRate(base: string, quote: string, now: Date): Promise<Result<FxRateRecord>> {
+    const cached = await this.findFreshCached(base, quote, now);
     if (cached) {
       return this.ok(cached);
     }
 
     let rateValue: number;
     try {
-      rateValue = await this.fetchRateFn(b, q);
+      rateValue = await this.fetchRateFn(base, quote);
     } catch (err) {
       return this.unexpectedFailure(err);
     }
 
     if (!Number.isFinite(rateValue) || rateValue <= 0) {
-      return this.validationFailure(`Fetched FX rate for ${b}/${q} is invalid: ${rateValue}`);
+      return this.validationFailure(`Fetched FX rate for ${base}/${quote} is invalid: ${rateValue}`);
     }
 
     // Compare against the rate currently in the cache (before we overwrite
     // it) so alert thresholds measure the actual movement.
-    const alertResult = await this.checkAlerts(b, q, rateValue);
+    const alertResult = await this.checkAlerts(base, quote, rateValue);
     if (!alertResult.ok) {
       // Alert evaluation failures shouldn't block rate fetching/caching.
       console.error('[fx] alert check failed:', alertResult.error.message);
     }
 
-    const record = await this.storeRate(b, q, rateValue, now);
+    const record = await this.storeRate(base, quote, rateValue, now);
     return this.ok(record);
+  }
+
+  private cacheRate(key: string, rate: FxRateRecord): void {
+    if (this.rateCache.size >= MAX_RATE_CACHE_ENTRIES && !this.rateCache.has(key)) {
+      const oldestKey = this.rateCache.keys().next().value;
+      if (oldestKey !== undefined) this.rateCache.delete(oldestKey);
+    }
+    this.rateCache.set(key, rate);
   }
 
   private async findFreshCached(base: string, quote: string, now: Date): Promise<FxRateRecord | null> {
@@ -250,6 +294,7 @@ export class FxService extends BaseService {
 
   private async storeRate(base: string, quote: string, rate: number, fetchedAt: Date): Promise<FxRateRecord> {
     const expiresAt = new Date(fetchedAt.getTime() + this.ttlMs);
+    this.invalidateConversionCache(base, quote);
 
     if (this.usePrisma()) {
       const row = await prisma.fxRate.create({
@@ -311,13 +356,24 @@ export class FxService extends BaseService {
       return this.validationFailure('amount must be a non-negative finite number');
     }
 
+    const normalizedBase = base.trim().toUpperCase();
+    const normalizedQuote = quote.trim().toUpperCase();
+    const currentMinute = Math.floor(Date.now() / CONVERSION_CACHE_MINUTE_MS);
+    this.prepareConversionCache(currentMinute);
+    const conversionKey = JSON.stringify([currentMinute, normalizedBase, normalizedQuote, amount]);
+    const cachedConversion = this.conversionCache.get(conversionKey);
+    if (cachedConversion && cachedConversion.expiresAtMs > Date.now()) {
+      return this.ok(this.cloneConversion(cachedConversion.conversion));
+    }
+    this.conversionCache.delete(conversionKey);
+
     const rateResult = await this.getRate(base, quote);
     if (!rateResult.ok) return rateResult;
 
     const rate = rateResult.value;
     const convertedAmount = Number((amount * rate.rate).toFixed(8));
 
-    return this.ok({
+    const conversion: FxConversion = {
       amount,
       baseCurrency: rate.baseCurrency,
       quoteCurrency: rate.quoteCurrency,
@@ -326,7 +382,53 @@ export class FxService extends BaseService {
       source: rate.source,
       fetchedAt: rate.fetchedAt,
       expiresAt: rate.expiresAt,
-    });
+    };
+
+    const nowMs = Date.now();
+    const minute = Math.floor(nowMs / CONVERSION_CACHE_MINUTE_MS);
+    this.prepareConversionCache(minute);
+    const nextMinuteMs = (minute + 1) * CONVERSION_CACHE_MINUTE_MS;
+    const expiresAtMs = Math.min(rate.expiresAt.getTime(), nextMinuteMs);
+    if (expiresAtMs > nowMs) {
+      if (this.conversionCache.size >= MAX_CONVERSION_CACHE_ENTRIES) {
+        const oldestKey = this.conversionCache.keys().next().value;
+        if (oldestKey !== undefined) this.conversionCache.delete(oldestKey);
+      }
+      this.conversionCache.set(
+        JSON.stringify([minute, rate.baseCurrency, rate.quoteCurrency, amount]),
+        {
+          conversion: this.cloneConversion(conversion),
+          expiresAtMs,
+          baseCurrency: rate.baseCurrency,
+          quoteCurrency: rate.quoteCurrency,
+        },
+      );
+    }
+
+    return this.ok(conversion);
+  }
+
+  private cloneConversion(conversion: FxConversion): FxConversion {
+    return {
+      ...conversion,
+      fetchedAt: new Date(conversion.fetchedAt),
+      expiresAt: new Date(conversion.expiresAt),
+    };
+  }
+
+  private prepareConversionCache(minute: number): void {
+    if (this.conversionCacheMinute !== minute) {
+      this.conversionCache.clear();
+      this.conversionCacheMinute = minute;
+    }
+  }
+
+  private invalidateConversionCache(base: string, quote: string): void {
+    for (const [key, entry] of this.conversionCache) {
+      if (entry.baseCurrency === base && entry.quoteCurrency === quote) {
+        this.conversionCache.delete(key);
+      }
+    }
   }
 
   // ---------------------------------------------------------------------
