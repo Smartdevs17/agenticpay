@@ -115,6 +115,33 @@ describe('mobile image assets', () => {
 });
 
 describe('responsive image loader', () => {
+  it('preloads notification assets with AVIF and reuses them on display', async () => {
+    const h = harness(() => ok);
+    const preloaded = await h.loader.preload(['mobile-preview', 'mobile-preview'], { viewportWidth: 300 });
+    const loaded = await h.loader.load('mobile-preview', { viewportWidth: 300 });
+
+    assert.equal(preloaded.length, 1);
+    assert.equal(preloaded[0].format, 'avif');
+    assert.deepEqual(loaded, preloaded[0]);
+    assert.deepEqual(h.calls, ['/assets/mobile-preview-320.avif']);
+    assert.ok(h.metrics.some((entry) => entry.name === 'imagePreloadTotal'));
+    assert.ok(h.metrics.some((entry) => entry.name === 'imageCacheHitTotal'));
+    assert.ok(h.events.some((entry) => entry.event === 'image.preload.completed'));
+  });
+
+  it('keeps cached variants separate by viewport and format capability', async () => {
+    const h = harness(() => ok);
+    await h.loader.load('mobile-preview', { viewportWidth: 300 });
+    await h.loader.load('mobile-preview', { viewportWidth: 300, supportsAvif: false });
+    await h.loader.load('mobile-preview', { viewportWidth: 400, devicePixelRatio: 2 });
+
+    assert.deepEqual(h.calls, [
+      '/assets/mobile-preview-320.avif',
+      '/assets/mobile-preview-320.png',
+      '/assets/mobile-preview-640.avif',
+    ]);
+  });
+
   it('loads the AVIF candidate and records bytes, srcset and a log event', async () => {
     const h = harness(() => ok);
     const loaded = await h.loader.load('mobile-preview', { viewportWidth: 300 });

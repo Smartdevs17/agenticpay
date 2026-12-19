@@ -95,9 +95,44 @@ const DEFAULT_RESOLUTION_TIMES: Record<IssueSeverity, number> = {
   critical: 240,  // 4 hours
 };
 
+const RULE_CACHE_TTL_MS = 30_000;
+const RULE_CACHE_MAX_ENTRIES = 10_000;
+
+type EscalationRule = Awaited<ReturnType<typeof prisma.escalationRule.findFirst>>;
+
+interface CachedEscalationRule {
+  tenantId: string;
+  expiresAt: number;
+  value: Promise<EscalationRule>;
+}
+
 // ─── EscalationService ────────────────────────────────────────────────────────
 
 export class EscalationService {
+  private readonly ruleCache = new Map<string, CachedEscalationRule>();
+
+  private invalidateRuleCache(tenantId: string): void {
+    for (const [key, entry] of this.ruleCache) {
+      if (entry.tenantId === tenantId) this.ruleCache.delete(key);
+    }
+  }
+
+  private cacheRule(key: string, tenantId: string, value: Promise<EscalationRule>): CachedEscalationRule {
+    const now = Date.now();
+    for (const [cachedKey, entry] of this.ruleCache) {
+      if (entry.expiresAt <= now) this.ruleCache.delete(cachedKey);
+    }
+    while (this.ruleCache.size >= RULE_CACHE_MAX_ENTRIES) {
+      const oldest = this.ruleCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.ruleCache.delete(oldest);
+    }
+
+    const entry = { tenantId, expiresAt: now + RULE_CACHE_TTL_MS, value };
+    this.ruleCache.set(key, entry);
+    return entry;
+  }
+
   /**
    * Seed default escalation rules for a tenant if none exist.
    */
@@ -107,6 +142,7 @@ export class EscalationService {
     });
 
     if (existingCount > 0) return;
+    this.invalidateRuleCache(tenantId);
 
     const issueTypes: IssueType[] = [
       'dispute', 'payment_discrepancy', 'fraud_alert',
@@ -149,7 +185,7 @@ export class EscalationService {
    * Create a custom escalation rule.
    */
   async createRule(input: EscalationRuleInput) {
-    return prisma.escalationRule.create({
+    const rule = await prisma.escalationRule.create({
       data: {
         tenantId: input.tenantId,
         name: input.name,
@@ -166,6 +202,8 @@ export class EscalationService {
         priority: input.priority ?? 0,
       },
     });
+    this.invalidateRuleCache(input.tenantId);
+    return rule;
   }
 
   /**
@@ -185,32 +223,41 @@ export class EscalationService {
    * Update an escalation rule.
    */
   async updateRule(id: string, tenantId: string, input: Partial<EscalationRuleInput>) {
-    return prisma.escalationRule.updateMany({
+    const result = await prisma.escalationRule.updateMany({
       where: { id, tenantId },
       data: { ...input, updatedAt: new Date() },
     });
+    this.invalidateRuleCache(tenantId);
+    return result;
   }
 
   /**
    * Soft-delete an escalation rule.
    */
   async deleteRule(id: string, tenantId: string) {
-    return prisma.escalationRule.updateMany({
+    const result = await prisma.escalationRule.updateMany({
       where: { id, tenantId },
       data: { deletedAt: new Date() },
     });
+    this.invalidateRuleCache(tenantId);
+    return result;
   }
 
   /**
    * Find the matching escalation rule for an issue.
    */
   async findRule(tenantId: string, issueType: IssueType, severity: IssueSeverity) {
+    const cacheKey = JSON.stringify([tenantId, issueType, severity]);
+    const cached = this.ruleCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    if (cached) this.ruleCache.delete(cacheKey);
+
     // Try exact severity match first, fall back to 'high' for 'critical' if not found
     const severitiesToCheck = severity === 'critical'
       ? ['critical', 'high'] as IssueSeverity[]
       : [severity];
 
-    return prisma.escalationRule.findFirst({
+    const query = prisma.escalationRule.findFirst({
       where: {
         tenantId,
         issueType,
@@ -220,6 +267,13 @@ export class EscalationService {
       },
       orderBy: { priority: 'desc' },
     });
+    const entry = this.cacheRule(cacheKey, tenantId, query);
+    try {
+      return await entry.value;
+    } catch (error) {
+      if (this.ruleCache.get(cacheKey) === entry) this.ruleCache.delete(cacheKey);
+      throw error;
+    }
   }
 
   /**
