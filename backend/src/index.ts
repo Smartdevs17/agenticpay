@@ -31,6 +31,7 @@ import webhooksDlqRouter from './routes/webhooks-dlq.js';
 import { apiVersionsRouter } from './routes/api-versions.js';
 import { webhookHandlersRouter } from './routes/webhookHandlers.js';
 import { webhookJsonParser } from './middleware/webhookVerification.js';
+import { createDirectDebitMandateRouter } from './webhooks/direct_debit_mandate/router.js';
 import { serviceAuthentication } from './middleware/serviceAuth.js';
 import { startJobs, getJobScheduler } from './jobs/index.js';
 import { batchProcessor } from './services/batch.js';
@@ -261,6 +262,10 @@ app.use('/api/v1/fiat-payments/webhooks', webhookJsonParser);
 // WooCommerce webhooks are signed over the raw body (#954). Mounted before the
 // global JSON parser so `req.rawBody` is populated for HMAC verification.
 app.use('/api/v1/integrations/woocommerce/webhooks', webhookJsonParser);
+
+// Direct debit mandate webhooks are signed over the raw body (#1835); the router
+// brings its own parsers, so it is mounted before the global JSON parser too.
+app.use('/api/v1/direct-debit', createDirectDebitMandateRouter().router);
 
 // KYC document uploads carry base64 file contents (up to 10 MB decoded) (#921)
 app.use('/api/v1/kyc', express.json({ limit: '15mb' }));

@@ -51,6 +51,9 @@ export interface Env extends ServiceAuthEnv {
   RISK_SCORE_TOKEN_TTL_SECONDS?: string;
   WEBHOOK_DELIVERY_GRANT_SECRET?: string;
   WEBHOOK_DELIVERY_BACKEND_TOKEN?: string;
+  PROVIDER_FAILOVER_TOKEN_PRIVATE_KEY?: string;
+  PROVIDER_FAILOVER_TOKEN_KEY_ID?: string;
+  PROVIDER_FAILOVER_TOKEN_TTL_SECONDS?: string;
 }
 
 // Scopes the backend must allow for this worker's key (#1474).
@@ -153,6 +156,15 @@ function getHandler(routeKey: string): RouteHandler {
     return handler;
   }
 
+  if (routeKey === 'provider-failover') {
+    const handler: RouteHandler = async (request, env, _url, userId, roles) => {
+      const { handleProviderFailoverToken } = await import('./handlers/provider_failover/index');
+      return handleProviderFailoverToken(request, env, userId, roles);
+    };
+    handlerCache.set(routeKey, handler);
+    return handler;
+  }
+
   // Default handler: proxy to backend API
   const handler: RouteHandler = async (request, env, url, _userId) => {
     const apiUrl = `${env.API_BASE_URL}${url.pathname}${url.search}`;
@@ -186,6 +198,7 @@ function classifyRoute(path: string): string {
   if (path.startsWith('/api/v1/cold-start')) return 'cold-start';
   if (path === '/api/v1/refund-workflow') return 'refund-workflow';
   if (path === '/api/v1/risk-score/sign') return 'risk-score';
+  if (path === '/api/v1/provider-failover/token') return 'provider-failover';
   if (path.startsWith('/api/v1/verification')) return 'verification';
   if (path.startsWith('/api/v1/invoice')) return 'invoice';
   if (path.startsWith('/api/v1/stellar')) return 'stellar';
@@ -223,6 +236,17 @@ async function handleBackendWarmup(env: Env): Promise<void> {
   }
 }
 
+async function handleDirectDebitMandateAudit(env: Env): Promise<void> {
+  try {
+    const { runDirectDebitMandateAudit } = await import('./jobs/direct_debit_mandate');
+    await runDirectDebitMandateAudit(env, {
+      alert: async (findings) => console.error(JSON.stringify({ event: 'direct_debit_mandate.findings', findings })),
+    });
+  } catch (err) {
+    console.error('[direct-debit-audit] Audit run failed:', err);
+  }
+}
+
 async function handleSorobanRpcWarmup(env: Env): Promise<void> {
   const rpcUrl = env.SOROBAN_RPC_URL?.trim();
   if (!rpcUrl) return;
@@ -239,6 +263,7 @@ async function handleScheduled(env: Env): Promise<void> {
   const handlers = {
     'backend-warmup': handleBackendWarmup,
     'soroban-rpc-warmup': handleSorobanRpcWarmup,
+    'direct-debit-mandate-audit': handleDirectDebitMandateAudit,
   } as const;
   await Promise.all(
     WORKER_JOB_MANIFEST

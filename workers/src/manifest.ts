@@ -5,7 +5,7 @@
  */
 
 export interface WorkerJobDefinition {
-  id: 'backend-warmup' | 'soroban-rpc-warmup';
+  id: 'backend-warmup' | 'soroban-rpc-warmup' | 'direct-debit-mandate-audit';
   cron: '*/5 * * * *';
   enabled: boolean;
 }
@@ -13,4 +13,6 @@ export interface WorkerJobDefinition {
 export const WORKER_JOB_MANIFEST: readonly WorkerJobDefinition[] = [
   { id: 'backend-warmup', cron: '*/5 * * * *', enabled: true },
   { id: 'soroban-rpc-warmup', cron: '*/5 * * * *', enabled: true },
+  // Re-verifies the direct debit mandate audit chain incrementally (#1835).
+  { id: 'direct-debit-mandate-audit', cron: '*/5 * * * *', enabled: true },
 ];

@@ -245,6 +245,28 @@ test-capability-negotiation: ## Run the signed capability negotiation Foundry te
 		FOUNDRY_CACHE_PATH=out/capability_negotiation-cache \
 		$(FORGE) test
 
+.PHONY: payments-hardening test-tax-jurisdiction-mapping test-direct-debit-mandate test-provider-routing-intents test-provider-failover
+payments-hardening: test-tax-jurisdiction-mapping test-direct-debit-mandate test-provider-routing-intents test-provider-failover ## Run the tax mapping, direct debit, routing intent and failover token suites
+
+test-tax-jurisdiction-mapping: ## Test signed tax jurisdiction mappings, key rotation and batch payout withholding
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/contracts/receipt_chain/tax_jurisdiction_mapping/index.test.ts \
+		$(CURDIR)/contracts/batch_payout/tax_jurisdiction_mapping.test.ts
+
+test-direct-debit-mandate: ## Test direct debit mandate webhooks, abuse-report intake and the edge audit job
+	$(NPM) --prefix backend run test -- src/webhooks/direct_debit_mandate
+	$(NPM) --prefix developer-portal exec -- vitest run $(CURDIR)/workers/src/jobs/direct_debit_mandate.test.ts
+
+test-provider-routing-intents: ## Test signed provider routing intents and the agent SDK signer
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/packages/payment-types/provider_routing/index.test.ts \
+		$(CURDIR)/packages/agent-sdk/provider_routing.test.ts
+
+test-provider-failover: ## Test short-lived provider failover tokens and the EIP-712 intent signer
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/workers/src/handlers/provider_failover/index.test.ts \
+		$(CURDIR)/contracts/escrow/provider_failover.test.ts
+
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down
 	$(call require,$(DOCKER),install Docker Desktop or Docker Engine)
