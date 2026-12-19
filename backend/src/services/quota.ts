@@ -130,6 +130,11 @@ export class QuotaService {
     }
   }
 
+  /** Provider ids with a configured quota, sorted. */
+  listProviders(): string[] {
+    return [...this.quotaConfigs.keys()].sort();
+  }
+
   getQuotaConfig(providerId: string): QuotaConfig | undefined {
     return this.quotaConfigs.get(providerId);
   }
