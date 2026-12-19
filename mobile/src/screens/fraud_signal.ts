@@ -1,22 +1,18 @@
-export const FRAUD_SIGNAL_CATEGORIES = [
-  'velocity',
-  'device',
-  'location',
-  'identity',
-  'behavior',
-] as const;
+import {
+  FRAUD_SIGNAL_CATEGORIES,
+  fraudSignalCategoryLabel,
+  normaliseFraudSignal,
+  type FraudSignalAction,
+  type FraudSignalCategory,
+  type FraudSignalIssue,
+  type FraudSignalObserver,
+  type FraudSignalSeverity,
+} from '../../../packages/agent-sdk/fraud_signal';
 
-export type FraudSignalCategory = (typeof FRAUD_SIGNAL_CATEGORIES)[number];
-export type FraudSignalSeverity = 'low' | 'medium' | 'high' | 'critical';
-
-export interface FraudSignal {
-  id: string;
-  transactionId: string;
-  category: FraudSignalCategory;
-  severity: FraudSignalSeverity;
-  confidence: number;
-  observedAt: string;
-}
+// The vocabulary and validation live in packages/agent-sdk/fraud_signal (#1787);
+// this screen only turns a normalised signal into what it displays.
+export { FRAUD_SIGNAL_CATEGORIES };
+export type { FraudSignalCategory, FraudSignalSeverity };
 
 export interface FraudSignalScreenModel {
   heading: string;
@@ -25,52 +21,39 @@ export interface FraudSignalScreenModel {
   severity: FraudSignalSeverity;
   confidencePercent: number;
   observedAt: string;
-  recommendedAction: 'monitor' | 'review' | 'block';
+  recommendedAction: FraudSignalAction;
 }
 
-const SEVERITIES: readonly FraudSignalSeverity[] = ['low', 'medium', 'high', 'critical'];
-
 export class FraudSignalError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly issues: readonly FraudSignalIssue[] = [],
+  ) {
     super(message);
     this.name = 'FraudSignalError';
   }
 }
 
-export function createFraudSignalScreenModel(input: unknown): FraudSignalScreenModel {
-  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-    throw new FraudSignalError('Fraud signal must be an object');
+export function createFraudSignalScreenModel(
+  input: unknown,
+  observer?: FraudSignalObserver,
+): FraudSignalScreenModel {
+  const result = normaliseFraudSignal(input, observer);
+  if (!result.ok) {
+    const message =
+      result.issues[0]?.code === 'not_an_object'
+        ? 'Fraud signal must be an object'
+        : 'Fraud signal contains invalid fields';
+    throw new FraudSignalError(message, result.issues);
   }
-  const signal = input as Record<string, unknown>;
-  if (
-    typeof signal.id !== 'string' ||
-    signal.id.length === 0 ||
-    signal.id.length > 128 ||
-    typeof signal.transactionId !== 'string' ||
-    signal.transactionId.length === 0 ||
-    signal.transactionId.length > 128 ||
-    !FRAUD_SIGNAL_CATEGORIES.includes(signal.category as FraudSignalCategory) ||
-    !SEVERITIES.includes(signal.severity as FraudSignalSeverity) ||
-    typeof signal.confidence !== 'number' ||
-    !Number.isFinite(signal.confidence) ||
-    signal.confidence < 0 ||
-    signal.confidence > 1 ||
-    typeof signal.observedAt !== 'string' ||
-    !Number.isFinite(Date.parse(signal.observedAt))
-  ) {
-    throw new FraudSignalError('Fraud signal contains invalid fields');
-  }
-
-  const severity = signal.severity as FraudSignalSeverity;
-  const category = signal.category as FraudSignalCategory;
-  const categoryLabel = category.charAt(0).toUpperCase() + category.slice(1);
+  const { signal } = result;
   return {
     heading: 'Potential fraud signal',
     transactionReference: signal.transactionId,
-    categoryLabel,
-    severity,
-    confidencePercent: Math.round((signal.confidence as number) * 100),
-    observedAt: new Date(signal.observedAt).toISOString(),
-    recommendedAction: severity === 'critical' ? 'block' : severity === 'high' ? 'review' : 'monitor',
+    categoryLabel: fraudSignalCategoryLabel(signal.category),
+    severity: signal.severity,
+    confidencePercent: Math.round(signal.confidenceBps / 100),
+    observedAt: signal.observedAt,
+    recommendedAction: signal.recommendedAction,
   };
 }
