@@ -238,3 +238,41 @@ export function createSessionRefreshHandler(
     }
   };
 }
+
+const inflightRefreshes = new Map<string, Promise<SessionRefreshResponse>>();
+const memoizedRefreshCache = new Map<string, { value: SessionRefreshResponse; expiresAt: number }>();
+
+/**
+ * Memoize session refresh responses and coalesce concurrent server writes (#1797).
+ */
+export async function memoizedSessionRefresh(
+  request: SessionRefreshRequest,
+  writer: (req: SessionRefreshRequest) => Promise<SessionRefreshResponse>,
+  ttlMs = 5000,
+): Promise<SessionRefreshResponse> {
+  const now = Date.now();
+  const cached = memoizedRefreshCache.get(request.sessionId);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
+  const pending = inflightRefreshes.get(request.sessionId);
+  if (pending) {
+    return pending;
+  }
+
+  const promise = writer(request)
+    .then((res) => {
+      memoizedRefreshCache.set(request.sessionId, {
+        value: res,
+        expiresAt: Date.now() + ttlMs,
+      });
+      return res;
+    })
+    .finally(() => {
+      inflightRefreshes.delete(request.sessionId);
+    });
+
+  inflightRefreshes.set(request.sessionId, promise);
+  return promise;
+}
