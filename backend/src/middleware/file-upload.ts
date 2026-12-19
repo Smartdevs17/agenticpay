@@ -70,9 +70,9 @@ export const CATEGORY_MAX_BYTES: Record<UploadCategory, number> = {
 };
 
 export const CATEGORY_ALLOWED_TYPES: Record<UploadCategory, string[]> = {
-  kyc: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
-  dispute: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4'],
-  general: ['image/jpeg', 'image/png', 'image/gif', 'application/pdf', 'text/plain'],
+  kyc: ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'application/pdf'],
+  dispute: ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'application/pdf', 'video/mp4'],
+  general: ['image/jpeg', 'image/png', 'image/gif', 'image/avif', 'application/pdf', 'text/plain'],
 };
 
 /** Magic byte signatures — offset 0 unless noted. */

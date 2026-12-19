@@ -27,6 +27,7 @@ export const uploadEvidence = async (req, res) => {
       name: req.file.originalname,
       size: req.file.size,
       description: req.body.description,
+      mimeType: req.file.mimetype,
     }
   );
 
