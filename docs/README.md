@@ -29,6 +29,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Signed escrow capability negotiation](../contracts/escrow/capability_negotiation/README.md)
 - [Provider failover with short-lived scoped tokens](../contracts/escrow/provider_failover/README.md)
 - [Signed provider routing intents](../packages/payment-types/provider_routing/README.md)
+- [Credential vault entry behind a feature flag](../packages/payment-types/credential_vault_entry/README.md)
 - [Direct debit mandates: audit trail and abuse-report intake](../backend/src/webhooks/direct_debit_mandate/README.md)
 - [Shared backoff policy and event retry manifest](../packages/agent-sdk/backoff_policy/README.md)
 - [Shared discount coupon core and webhook receiver](../backend/src/lib/discount_coupon/README.md)
