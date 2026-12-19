@@ -247,6 +247,15 @@ async function handleDirectDebitMandateAudit(env: Env): Promise<void> {
   }
 }
 
+async function handleFxConversionDelivery(env: Env): Promise<void> {
+  try {
+    const { runFxConversionBatch } = await import('./jobs/FX_conversion');
+    await runFxConversionBatch(env);
+  } catch (err) {
+    console.error('[fx-conversion] delivery run failed:', err);
+  }
+}
+
 async function handleSorobanRpcWarmup(env: Env): Promise<void> {
   const rpcUrl = env.SOROBAN_RPC_URL?.trim();
   if (!rpcUrl) return;
@@ -264,6 +273,7 @@ async function handleScheduled(env: Env): Promise<void> {
     'backend-warmup': handleBackendWarmup,
     'soroban-rpc-warmup': handleSorobanRpcWarmup,
     'direct-debit-mandate-audit': handleDirectDebitMandateAudit,
+    'fx-conversion-delivery': handleFxConversionDelivery,
   } as const;
   await Promise.all(
     WORKER_JOB_MANIFEST
