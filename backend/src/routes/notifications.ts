@@ -220,3 +220,63 @@ notificationsRouter.post('/retry', asyncHandler(async (req: Request, res: Respon
     deliveries: failedDeliveries
   });
 }));
+
+// Get in-app notifications for a user (Issue #1810)
+notificationsRouter.get('/in-app/:userId', asyncHandler(async (req: Request, res: Response) => {
+  const { userId } = req.params;
+  const { limit = 20, offset = 0, unreadOnly = 'false' } = req.query;
+  
+  const { DeliveryTracker } = require('../services/notifications/deliveryTracker.js');
+  const deliveryTracker = new DeliveryTracker();
+  
+  // Fetch all deliveries for user
+  const allDeliveries = await deliveryTracker.getDeliveriesForUser(
+    userId, 
+    parseInt(limit as string) + parseInt(offset as string), 
+    0
+  );
+  
+  // Filter for in-app channel and apply unreadOnly filter
+  const inAppDeliveries = allDeliveries
+    .filter((d: any) => d.channel === 'in-app')
+    .filter((d: any) => unreadOnly === 'true' ? !d.read : true)
+    .slice(parseInt(offset as string), parseInt(offset as string) + parseInt(limit as string));
+  
+  const unreadCount = allDeliveries.filter((d: any) => d.channel === 'in-app' && !d.read).length;
+  
+  res.status(200).json({ 
+    notifications: inAppDeliveries,
+    unreadCount,
+    hasMore: inAppDeliveries.length === parseInt(limit as string)
+  });
+}));
+
+// Mark in-app notifications as read (Issue #1810)
+notificationsRouter.post('/in-app/:userId/read', asyncHandler(async (req: Request, res: Response) => {
+  const { userId } = req.params;
+  const { notificationIds } = req.body;
+  
+  if (!Array.isArray(notificationIds) || notificationIds.length === 0) {
+    res.status(400).json({ error: 'notificationIds array is required' });
+    return;
+  }
+  
+  const { DeliveryTracker } = require('../services/notifications/deliveryTracker.js');
+  const deliveryTracker = new DeliveryTracker();
+  
+  // Mark notifications as read
+  let markedCount = 0;
+  for (const notifId of notificationIds) {
+    const delivery = await deliveryTracker.getDelivery(notifId);
+    if (delivery && delivery.userId === userId && delivery.channel === 'in-app') {
+      delivery.read = true;
+      delivery.readAt = new Date().toISOString();
+      markedCount++;
+    }
+  }
+  
+  res.status(200).json({ 
+    success: true, 
+    markedCount 
+  });
+}));

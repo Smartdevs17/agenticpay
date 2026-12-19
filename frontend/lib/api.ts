@@ -23,6 +23,26 @@ export interface InvoiceRequest {
     hourlyRate: number;
 }
 
+// Notification types (Issue #1810)
+export interface InAppNotification {
+  id: string;
+  userId: string;
+  channel: 'in-app';
+  title: string;
+  body: string;
+  metadata?: Record<string, unknown>;
+  read: boolean;
+  readAt?: string;
+  createdAt: string;
+  deliveredAt?: string;
+}
+
+export interface InAppNotificationsResponse {
+  notifications: InAppNotification[];
+  unreadCount: number;
+  hasMore: boolean;
+}
+
 export interface FormFieldOption {
   label: string;
   value: string;
@@ -323,5 +343,32 @@ export const api = {
       getReport: async (id: string) => apiCall(`/batch/${id}/report`, { method: 'GET' }),
       listScheduled: async () => apiCall<{ batches: ScheduledBatch[] }>(`/batch/scheduled`, { method: 'GET' }),
       cancelScheduled: async (id: string) => apiCall<ScheduledBatch>(`/batch/scheduled/${id}`, { method: 'DELETE' }),
+    },
+
+    /**
+     * Notifications API (Issue #1810)
+     */
+    notifications: {
+      getInAppNotifications: async (userId: string, options?: { limit?: number; offset?: number; unreadOnly?: boolean }) => {
+        const params = new URLSearchParams();
+        if (options?.limit) params.append('limit', options.limit.toString());
+        if (options?.offset) params.append('offset', options.offset.toString());
+        if (options?.unreadOnly) params.append('unreadOnly', 'true');
+        
+        return apiCall<InAppNotificationsResponse>(
+          `/notifications/in-app/${userId}${params.toString() ? `?${params.toString()}` : ''}`,
+          { method: 'GET' }
+        );
+      },
+      
+      markAsRead: async (userId: string, notificationIds: string[]) => {
+        return apiCall<{ success: boolean; markedCount: number }>(
+          `/notifications/in-app/${userId}/read`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ notificationIds }),
+          }
+        );
+      },
     },
 };

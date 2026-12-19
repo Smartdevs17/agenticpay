@@ -46,6 +46,7 @@ import { useCommandStore } from "@/store/useCommandStore";
 import { useOfflineStatus } from "@/components/offline/OfflineProvider";
 import { LanguageSwitcher } from "@/components/language/LanguageSwitcher";
 import { CopyButton } from "@/components/ui/copy-button";
+import { InAppNotificationPanel } from "@/components/notifications/InAppNotificationPanel";
 
 /* ---------------- NETWORK INDICATOR ---------------- */
 
@@ -180,10 +181,12 @@ export function Header({ onMenuClick }: { onMenuClick: () => void }) {
               <Search className="h-4 w-4 text-gray-500" />
             </Button>
 
-            <Button variant="ghost" size="icon" className="relative hidden sm:flex h-9 w-9">
-              <Bell className="h-4 w-4 text-gray-500 dark:text-gray-400" />
-              <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full" />
-            </Button>
+            {/* Issue #1810: In-app notification panel with Suspense batching */}
+            {address && (
+              <div className="hidden sm:block">
+                <InAppNotificationPanel userId={address} />
+              </div>
+            )}
 
             <Button
               variant="ghost"
