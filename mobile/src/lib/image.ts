@@ -96,6 +96,7 @@ const noopLogger: ImageLogger = { info: () => {}, warn: () => {}, error: () => {
 const noopMetrics: ImageMetrics = { increment: () => {} };
 
 const SUPPORTED_FORMATS: ImageFormat[] = ['avif', 'webp', 'png', 'jpeg', 'gif'];
+const MAX_CACHED_IMAGES = 256;
 
 export function formatFromUrl(url: string): ImageFormat {
   if (typeof url !== 'string') return 'unknown';
@@ -188,6 +189,7 @@ export class ResponsiveImageLoader {
   private readonly metrics: ImageMetrics;
   private readonly supportsAvif: boolean;
   private readonly fallbackFormat: ImageFormat;
+  private readonly loadedImages = new Map<string, LoadedImage>();
 
   constructor(options: ResponsiveImageLoaderOptions) {
     validateManifest(options.manifest);
@@ -201,6 +203,16 @@ export class ResponsiveImageLoader {
   }
 
   async load(id: string, request: ImageRequest): Promise<LoadedImage> {
+    const cacheKey = this.cacheKey(id, request);
+    const cached = this.loadedImages.get(cacheKey);
+    if (cached) {
+      this.loadedImages.delete(cacheKey);
+      this.loadedImages.set(cacheKey, cached);
+      this.logger.info('image.cache.hit', { id, format: cached.format, width: cached.width });
+      this.metrics.increment('imageCacheHitTotal', { id, format: cached.format });
+      return { ...cached };
+    }
+
     const asset = this.manifest.images[id];
     if (!asset) {
       throw new ImageLoaderError('ASSET_NOT_FOUND', `Unknown image asset: ${id}`, { id });
@@ -214,7 +226,7 @@ export class ResponsiveImageLoader {
 
     const first = await this.tryFetch(id, candidate, request);
     if (first.error === null) {
-      return this.success(id, candidate, request, false, first.bytes);
+      return this.cacheLoadedImage(cacheKey, this.success(id, candidate, request, false, first.bytes));
     }
     const failure = first.error;
 
@@ -241,7 +253,35 @@ export class ResponsiveImageLoader {
         reason: second.error,
       });
     }
-    return this.success(id, fallback, request, true, second.bytes);
+    return this.cacheLoadedImage(cacheKey, this.success(id, fallback, request, true, second.bytes));
+  }
+
+  /** Fetch notification images before display; repeated loads reuse the result. */
+  async preload(ids: readonly string[], request: ImageRequest): Promise<LoadedImage[]> {
+    const uniqueIds = [...new Set(ids)];
+    const loaded = await Promise.all(uniqueIds.map((id) => this.load(id, request)));
+    this.logger.info('image.preload.completed', { assets: loaded.length });
+    this.metrics.increment('imagePreloadTotal', { assets: loaded.length });
+    return loaded;
+  }
+
+  private cacheKey(id: string, request: ImageRequest): string {
+    return JSON.stringify([
+      id,
+      request.viewportWidth,
+      request.devicePixelRatio ?? 1,
+      request.supportsAvif ?? this.supportsAvif,
+    ]);
+  }
+
+  private cacheLoadedImage(key: string, image: LoadedImage): LoadedImage {
+    while (this.loadedImages.size >= MAX_CACHED_IMAGES) {
+      const oldest = this.loadedImages.keys().next().value;
+      if (oldest === undefined) break;
+      this.loadedImages.delete(oldest);
+    }
+    this.loadedImages.set(key, image);
+    return { ...image };
   }
 
   private preferredFormats(request: ImageRequest): ImageFormat[] {

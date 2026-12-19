@@ -29,6 +29,7 @@ skipped.
 - `selectCandidate(candidates, request, preferredFormats?)` — smallest variant covering `viewportWidth × devicePixelRatio`, with deterministic ties (width, then URL).
 - `buildSrcSet(candidates, format)` — `url 320w, url 640w` strings for the chosen format.
 - `formatFromUrl`, `validateManifest`, and typed `ImageLoaderError` codes (`INVALID_MANIFEST`, `INVALID_REQUEST`, `ASSET_NOT_FOUND`, `NO_CANDIDATE`, `LOAD_FAILED`).
+- `preload(ids, request)` fetches unique assets concurrently before a notification is displayed. Successful AVIF or PNG results are kept in a bounded per-loader cache, so the subsequent display load does not fetch the same variant again.
 
 Options: manifest, optional `baseUrl`, injected `fetcher`, `logger`, `metrics`,
 `supportsAvif`, and `fallbackFormat` (PNG by default). A per-request
@@ -42,7 +43,9 @@ logs `image.load.fallback` with both URLs and the reason, and increments
 `image.load.failed` and increments `imageLoadFailedTotal` without recording a
 successful load. Successful loads emit `image.load.completed` plus
 `imageLoadTotal` (labelled by format) and `imageBytesTotal` (actual response
-bytes). Fetch exceptions are logged as `image.fetch.error`.
+bytes). Cache reuse emits `image.cache.hit` and `imageCacheHitTotal`;
+preloading emits `image.preload.completed` and `imagePreloadTotal`. Fetch
+exceptions are logged as `image.fetch.error`.
 
 ## Compatibility and configuration
 
@@ -66,4 +69,4 @@ that was recorded. Run the focused tests with `make fraud-signal`.
 
 ## Validation
 
-- `node --experimental-strip-types --test mobile/src/lib/image.test.ts` — 9 tests covering manifest validation, format detection, srcset generation, DPR selection, deterministic ties, AVIF happy path, PNG fallback, total failure and capability overrides.
+- `node --experimental-strip-types --test mobile/src/lib/image.test.ts` — 11 tests covering manifest validation, format detection, srcset generation, DPR selection, deterministic ties, AVIF happy path, PNG fallback, preloading/cache reuse, total failure and capability overrides.
