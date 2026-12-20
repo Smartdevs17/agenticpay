@@ -58,7 +58,7 @@
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.0",
     "sonner": "^2.0.8",
-    "tailwind-merge": "^3.7.1",
+    "tailwind-merge": "^3.7.3",
     "viem": "^2.58.8",
     "wagmi": "^3.7.11",
     "workbox-background-sync": "^7.3.0",
