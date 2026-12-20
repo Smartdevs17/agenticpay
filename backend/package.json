@@ -51,7 +51,7 @@
     "ioredis": "^6.1.0",
     "node-cron": "^3.0.3",
     "openai": "^4.67.0",
-    "pino": "^9.6.0",
+    "pino": "^10.4.0",
     "pino-http": "^10.4.0",
     "qrcode": "^1.5.3",
     "sanitize-html": "^2.11.0",
