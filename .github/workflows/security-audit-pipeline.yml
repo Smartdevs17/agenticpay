@@ -99,7 +99,7 @@ jobs:
 
       - name: Upload Semgrep SARIF
         if: ${{ always() && hashFiles('security-reports/semgrep.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@d2aacf54c2fbc910db8d7ec338fdb54ea48c692d # v3.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ env.SECURITY_REPORT_DIR }}/semgrep.sarif
           category: semgrep-sast
@@ -173,7 +173,7 @@ jobs:
 
       - name: Upload Snyk SARIF
         if: ${{ always() && hashFiles('security-reports/snyk.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@d2aacf54c2fbc910db8d7ec338fdb54ea48c692d # v3.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ env.SECURITY_REPORT_DIR }}/snyk.sarif
           category: snyk-dependencies
