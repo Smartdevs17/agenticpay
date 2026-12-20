@@ -61,6 +61,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Logging](logging.md)
 - [Security policy](security-policy.md)
 - [Audit logging](security/audit-logging.md)
+- [Analyst decision log with jurisdictional routing](../backend/src/webhooks/analyst_decision_log/README.md)
 - [Provider credentials encryption](security/provider-credentials-encryption.md)
 - [KYC document encryption at rest](security/kyc-document-encryption.md)
 - [KYC packet webhook and persistence boundary](../backend/src/webhooks/KYC_packet/README.md)
