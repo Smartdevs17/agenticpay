@@ -69,6 +69,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Webhook delivery step-up](../developer-portal/README.md#webhook-delivery-behind-step-up-webauthn)
 - [Worker service tokens and mutual TLS](security/service-tokens.md)
 - [Verification quotas](security/verification-quotas.md)
+- [Org policy snapshot with resumable progress](../ml-service/app/org_policy_snapshot/README.md)
 - [SMS fallback with a single clock abstraction](../ml-service/app/SMS_fallback/README.md)
 - [Request and data hardening](security/request-hardening.md)
 - [AML transaction monitoring](AML_TRANSACTION_MONITORING.md)
