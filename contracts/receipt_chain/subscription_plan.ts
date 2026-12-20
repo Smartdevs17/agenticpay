@@ -159,4 +159,162 @@ export function validateSlashingEvidenceForPlan(
   return undefined;
 }
 
+/**
+ * Scheduled retries for subscription plan renewals (#1740).
+ */
+export type RetryBackoffStrategy = 'exponential' | 'fixed';
+
+export type SubscriptionRetryStatus =
+  | 'scheduled'
+  | 'retrying'
+  | 'succeeded'
+  | 'exhausted'
+  | 'cancelled';
+
+export interface SubscriptionRetryPolicy {
+  maxAttempts: number;
+  initialDelaySeconds: number;
+  maxDelaySeconds: number;
+  backoffMultiplier: number;
+  strategy: RetryBackoffStrategy;
+}
+
+export const DEFAULT_SUBSCRIPTION_RETRY_POLICY: SubscriptionRetryPolicy = {
+  maxAttempts: 5,
+  initialDelaySeconds: 300,
+  maxDelaySeconds: 86_400,
+  backoffMultiplier: 2,
+  strategy: 'exponential',
+};
+
+export interface SubscriptionRetrySchedule {
+  planId: string;
+  attempt: number;
+  maxAttempts: number;
+  status: SubscriptionRetryStatus;
+  nextRetryAt: number | null;
+  lastAttemptAt: number;
+  lastErrorCode?: string;
+  policy: SubscriptionRetryPolicy;
+}
+
+export interface ScheduleSubscriptionRetryInput {
+  planId: string;
+  planStatus: SubscriptionPlanStatus;
+  previousAttempt: number;
+  errorCode: string;
+  now: number;
+  policy?: Partial<SubscriptionRetryPolicy>;
+}
+
+export interface ScheduleSubscriptionRetryOutcome {
+  schedule: SubscriptionRetrySchedule;
+  nextPlanStatus: SubscriptionPlanStatus;
+}
+
+export function resolveSubscriptionRetryPolicy(
+  overrides?: Partial<SubscriptionRetryPolicy>,
+): SubscriptionRetryPolicy {
+  const policy: SubscriptionRetryPolicy = {
+    ...DEFAULT_SUBSCRIPTION_RETRY_POLICY,
+    ...overrides,
+  };
+  if (!Number.isInteger(policy.maxAttempts) || policy.maxAttempts < 1) {
+    throw new Error('maxAttempts must be a positive integer');
+  }
+  if (!Number.isFinite(policy.initialDelaySeconds) || policy.initialDelaySeconds <= 0) {
+    throw new Error('initialDelaySeconds must be positive');
+  }
+  if (!Number.isFinite(policy.maxDelaySeconds) || policy.maxDelaySeconds < policy.initialDelaySeconds) {
+    throw new Error('maxDelaySeconds must be >= initialDelaySeconds');
+  }
+  if (!Number.isFinite(policy.backoffMultiplier) || policy.backoffMultiplier < 1) {
+    throw new Error('backoffMultiplier must be >= 1');
+  }
+  return policy;
+}
+
+export function computeNextRetryDelaySeconds(
+  attempt: number,
+  policy: SubscriptionRetryPolicy,
+): number {
+  if (!Number.isInteger(attempt) || attempt < 1) {
+    throw new Error('attempt must be a positive integer');
+  }
+  if (policy.strategy === 'fixed') {
+    return Math.min(policy.maxDelaySeconds, policy.initialDelaySeconds);
+  }
+  const raw = policy.initialDelaySeconds * Math.pow(policy.backoffMultiplier, attempt - 1);
+  return Math.min(policy.maxDelaySeconds, Math.round(raw));
+}
+
+export function scheduleSubscriptionRetry(
+  input: ScheduleSubscriptionRetryInput,
+): ScheduleSubscriptionRetryOutcome {
+  if (!input.planId || input.planId.trim().length === 0) {
+    throw new Error('planId is required');
+  }
+  const policy = resolveSubscriptionRetryPolicy(input.policy);
+  if (input.planStatus === 'cancelled' || input.planStatus === 'slashed') {
+    return {
+      schedule: {
+        planId: input.planId,
+        attempt: input.previousAttempt,
+        maxAttempts: policy.maxAttempts,
+        status: 'cancelled',
+        nextRetryAt: null,
+        lastAttemptAt: input.now,
+        lastErrorCode: input.errorCode,
+        policy,
+      },
+      nextPlanStatus: input.planStatus,
+    };
+  }
+
+  const nextAttempt = input.previousAttempt + 1;
+
+  if (nextAttempt >= policy.maxAttempts) {
+    return {
+      schedule: {
+        planId: input.planId,
+        attempt: nextAttempt,
+        maxAttempts: policy.maxAttempts,
+        status: 'exhausted',
+        nextRetryAt: null,
+        lastAttemptAt: input.now,
+        lastErrorCode: input.errorCode,
+        policy,
+      },
+      nextPlanStatus: input.planStatus === 'active' ? 'paused' : input.planStatus,
+    };
+  }
+
+  const delaySeconds = computeNextRetryDelaySeconds(nextAttempt, policy);
+  return {
+    schedule: {
+      planId: input.planId,
+      attempt: nextAttempt,
+      maxAttempts: policy.maxAttempts,
+      status: 'scheduled',
+      nextRetryAt: input.now + delaySeconds,
+      lastAttemptAt: input.now,
+      lastErrorCode: input.errorCode,
+      policy,
+    },
+    nextPlanStatus: input.planStatus,
+  };
+}
+
+export function completeSubscriptionRetry(
+  schedule: SubscriptionRetrySchedule,
+  now: number,
+): SubscriptionRetrySchedule {
+  return {
+    ...schedule,
+    status: 'succeeded',
+    nextRetryAt: null,
+    lastAttemptAt: now,
+  };
+}
+
 export type { SlashingEvidenceStatus, SubscriptionPlanStatus };
