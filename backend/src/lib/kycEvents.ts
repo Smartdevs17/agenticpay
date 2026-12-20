@@ -7,7 +7,15 @@ export type KycEventName =
   | 'kyc_packet.webhook_applied'
   | 'kyc_packet.webhook_duplicate'
   | 'kyc_packet.webhook_refused'
-  | 'kyc_packet.signature_rejected';
+  | 'kyc_packet.signature_rejected'
+  | 'kyc_packet.progress_started'
+  | 'kyc_packet.progress_resumed'
+  | 'kyc_packet.progress_step_recorded'
+  | 'kyc_packet.progress_step_duplicate'
+  | 'kyc_packet.progress_step_rejected'
+  | 'kyc_packet.progress_conflict_retried'
+  | 'kyc_packet.progress_completed'
+  | 'kyc_packet.progress_abandoned';
 
 export interface KycEventSink {
   emit(event: { name: KycEventName; [key: string]: unknown }): void;

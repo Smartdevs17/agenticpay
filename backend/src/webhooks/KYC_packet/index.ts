@@ -10,7 +10,14 @@
  *   x-kyc-packet-signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>
  *
  * Event ids are processed once; a retry returns the original response marked
- * `duplicate: true`.
+ * `duplicate: true`. Refusals the sender can fix by retrying the same event
+ * (an out-of-order progress step, a concurrent write) are not remembered, so
+ * a resumed delivery is applied instead of replaying the refusal.
+ *
+ * Resumable progress (#1747): `kyc.packet.started`, `kyc.packet.document_recorded`
+ * and `kyc.packet.completed` drive `KycPacketProgressTracker` in
+ * `backend/src/events/KYC_packet.ts`. Every response carries the checkpoint
+ * (`nextSequence`, `collected`, `missing`) the provider resumes from.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import {
@@ -21,6 +28,13 @@ import {
   type KycPacketRepository,
 } from '../../lib/KYC_packet.js';
 import { createKycPacketEvents, type KycEventSink } from '../../lib/kycEvents.js';
+import {
+  InMemoryKycPacketProgressStore,
+  KycPacketProgressTracker,
+  KycProgressError,
+  type KycPacketProgressStore,
+  type KycProgressCheckpoint,
+} from '../../events/KYC_packet.js';
 
 export const KYC_PACKET_SIGNATURE_HEADER = 'x-kyc-packet-signature';
 export const KYC_PACKET_SIGNATURE_TOLERANCE_SECONDS = 300;
@@ -80,6 +94,9 @@ export interface KycPacketWebhookOptions {
   secrets?: readonly string[];
   repository?: KycPacketRepository;
   service?: KycPacketService;
+  /** Resumable progress tracker; defaults to one over `progressStore` and the packet service. */
+  progress?: KycPacketProgressTracker;
+  progressStore?: KycPacketProgressStore;
   events?: KycEventSink;
   now?: () => number;
   toleranceSeconds?: number;
@@ -162,6 +179,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export class KycPacketWebhook {
   private readonly secrets: readonly string[];
   private readonly service: KycPacketService;
+  private readonly progress: KycPacketProgressTracker;
   private readonly events: KycEventSink;
   private readonly now: () => number;
   private readonly toleranceSeconds: number;
@@ -179,6 +197,11 @@ export class KycPacketWebhook {
       now: this.now,
       events: this.events,
     });
+    this.progress = options.progress ?? new KycPacketProgressTracker(
+      options.progressStore ?? new InMemoryKycPacketProgressStore(),
+      this.service,
+      { now: this.now, events: this.events },
+    );
 
     this.registerStrategy({
       type: 'kyc.packet.submitted',
@@ -188,6 +211,23 @@ export class KycPacketWebhook {
       type: 'kyc.packet.decided',
       handle: (data) => this.onDecided(data),
     });
+    this.registerStrategy({
+      type: 'kyc.packet.started',
+      handle: (data) => this.onProgressStarted(data),
+    });
+    this.registerStrategy({
+      type: 'kyc.packet.document_recorded',
+      handle: (data) => this.onDocumentRecorded(data),
+    });
+    this.registerStrategy({
+      type: 'kyc.packet.completed',
+      handle: (data) => this.onProgressCompleted(data),
+    });
+  }
+
+  /** Checkpoint for a packet being assembled, for status endpoints and support tooling. */
+  async progressCheckpoint(packetId: string): Promise<KycProgressCheckpoint | null> {
+    return this.progress.checkpoint(packetId);
   }
 
   registerStrategy(strategy: KycWebhookStrategy): this {
@@ -246,8 +286,9 @@ export class KycPacketWebhook {
         type: parsed.type,
         ...(result.status === 200 ? {} : { reason: String((result.body.error as { code?: unknown } | undefined)?.code ?? result.status) }),
       });
+      if (isRetryableRefusal(result)) return result;
       return this.remember(parsed.id, result);
-    } catch (err) {
+    } catch {
       this.events.emit({ name: 'kyc_packet.webhook_refused', eventId: parsed.id, type: parsed.type, reason: 'unexpected_error' });
       return failed(500, 'INTERNAL_ERROR');
     }
@@ -278,6 +319,36 @@ export class KycPacketWebhook {
     }
   }
 
+  private async onProgressStarted(data: Record<string, unknown>): Promise<KycWebhookResult> {
+    try {
+      return progressOk(await this.progress.start(data));
+    } catch (err) {
+      return mapServiceError(err);
+    }
+  }
+
+  private async onDocumentRecorded(data: Record<string, unknown>): Promise<KycWebhookResult> {
+    const { packetId, ...step } = data;
+    if (typeof packetId !== 'string') return failed(422, 'INVALID_EVENT');
+    try {
+      const result = await this.progress.recordDocument(packetId, step);
+      return progressOk(result.checkpoint, result.duplicate ? { duplicateStep: true } : {});
+    } catch (err) {
+      return mapServiceError(err);
+    }
+  }
+
+  private async onProgressCompleted(data: Record<string, unknown>): Promise<KycWebhookResult> {
+    const { packetId, provider } = data;
+    if (typeof packetId !== 'string' || typeof provider !== 'string') return failed(422, 'INVALID_EVENT');
+    try {
+      const result = await this.progress.complete(packetId, { provider });
+      return progressOk(result.checkpoint, { packetStatus: result.packet.status });
+    } catch (err) {
+      return mapServiceError(err);
+    }
+  }
+
   private remember(eventId: string, result: KycWebhookResult): KycWebhookResult {
     if (this.seen.size >= this.maxRememberedEvents) {
       const oldest = this.seen.keys().next().value;
@@ -288,7 +359,36 @@ export class KycPacketWebhook {
   }
 }
 
+function progressOk(checkpoint: KycProgressCheckpoint, extra: Record<string, unknown> = {}): KycWebhookResult {
+  return { status: 200, body: { data: { ...checkpoint, ...extra } } };
+}
+
+/** Codes a sender fixes by sending the same event again later; never cached under the event id. */
+const RETRYABLE_CODES = new Set(['OUT_OF_ORDER', 'CONFLICT']);
+
+function isRetryableRefusal(result: KycWebhookResult): boolean {
+  const code = (result.body.error as { code?: unknown } | undefined)?.code;
+  return result.status === 409 && typeof code === 'string' && RETRYABLE_CODES.has(code);
+}
+
+const PROGRESS_STATUS: Record<KycProgressError['code'], KycWebhookStatus> = {
+  INVALID_PROGRESS: 422,
+  INVALID_STEP: 422,
+  PROVIDER_MISMATCH: 422,
+  PROGRESS_NOT_FOUND: 404,
+  PROGRESS_EXISTS: 409,
+  PROGRESS_CLOSED: 409,
+  PROGRESS_EXPIRED: 409,
+  OUT_OF_ORDER: 409,
+  STEP_CONFLICT: 409,
+  INCOMPLETE: 409,
+  CONFLICT: 409,
+};
+
 function mapServiceError(err: unknown): KycWebhookResult {
+  if (err instanceof KycProgressError) {
+    return failed(PROGRESS_STATUS[err.code], err.code, err.details);
+  }
   if (err instanceof KycPacketError) {
     switch (err.code) {
       case 'PACKET_NOT_FOUND':
