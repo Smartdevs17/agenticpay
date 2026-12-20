@@ -65,6 +65,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Security policy](security-policy.md)
 - [Audit logging](security/audit-logging.md)
 - [Provider credentials encryption](security/provider-credentials-encryption.md)
+- [Credential vault entry with staged rollout](../workers/src/handlers/credential_vault_entry/README.md)
 - [KYC document encryption at rest](security/kyc-document-encryption.md)
 - [KYC packet webhook, persistence boundary and resumable progress](../backend/src/webhooks/KYC_packet/README.md)
 - [API key rotation server actions](../backend/src/events/API_key_rotation/README.md)

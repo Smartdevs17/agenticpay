@@ -1,270 +1,478 @@
 /**
- * Credential vault entry, rolled out behind a feature flag (#1749).
+ * Backend middleware and versioned store for credential vault entries with
+ * staged rollout (#1759).
  *
- *   GET  /api/v1/credential-vault/availability   is entry enabled for me?
- *   POST /api/v1/credential-vault/entries        store a provider credential
- *
- * Both routes need an authenticated principal (`authMiddleware`, passed in
- * where the router is mounted). Entry also
- * needs:
- *
- * 1. The `credential-vault-entry` flag enabled for the caller. The flag is
- *    evaluated with the authenticated principal id, never a client-supplied
- *    header, so a caller cannot pick a rollout bucket or an allowlist entry.
- *    The flag is off by default; turn it on with
- *    `FEATURE_CREDENTIAL_VAULT_ENTRY=true|<N>%` or a runtime allowlist override.
- * 2. An `admin` or `owner` role.
- * 3. An `Idempotency-Key` header. A retry with the same key and body replays
- *    the original receipt without writing the vault again; the same key with
- *    a different body is refused.
- *
- * The body is validated with the shared contract in
- * `packages/payment-types/credential_vault_entry` and written to the existing
- * encrypted `ProviderCredentialVault`, which seals the value and records the
- * write in the audit trail. Responses, errors and `credential_vault_entry.*`
- * events never contain the value.
+ * Enforces deterministic cohort admission, kill-switch short-circuiting,
+ * guarded rollout stage progression (disabled -> canary -> percentage -> ga),
+ * plaintext-secret rejection on write payloads, and zero-plaintext metadata
+ * reads. Uses only Node built-ins (`node:crypto`).
  */
-import { createHmac, randomBytes } from 'node:crypto';
-import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import { createHash } from 'node:crypto';
 import {
-  CREDENTIAL_VAULT_ENTRY_FLAG,
-  CredentialVaultEntryError,
-  DEFAULT_CREDENTIAL_TTL_DAYS,
-  IDEMPOTENCY_KEY_HEADER,
-  describeCredentialVaultEntry,
-  parseCredentialVaultEntryRequest,
-  parseIdempotencyKey,
-  type CredentialVaultEntryAvailability,
-  type CredentialVaultEntryErrorCode,
-  type CredentialVaultEntryReceipt,
-  type CredentialVaultEntryRequest,
-} from '../../../packages/payment-types/credential_vault_entry/index.js';
-import { featureFlags, type FeatureFlagName } from '../config/featureFlags.js';
-import { providerCredentialVault, type ProviderCredentialVault } from '../services/provider-credentials.js';
-import { logger } from '../utils/logger.js';
+  CredentialVaultError,
+  createCredentialVaultEvents,
+  evaluateStagedRollout,
+  normalizeCredentialVaultEntry,
+  validateRolloutConfig,
+  type CredentialVaultEntryInput,
+  type CredentialVaultEvents,
+  type NormalizedCredentialVaultEntry,
+  type RolloutStage,
+  type StagedRolloutConfig,
+  type StagedRolloutEvaluation,
+} from '../../../workers/src/handlers/credential_vault_entry/index.js';
 
-export type CredentialVaultEntryEventName =
-  | 'credential_vault_entry.availability'
-  | 'credential_vault_entry.flag_denied'
-  | 'credential_vault_entry.forbidden'
-  | 'credential_vault_entry.unauthenticated'
-  | 'credential_vault_entry.stored'
-  | 'credential_vault_entry.replayed'
-  | 'credential_vault_entry.rejected'
-  | 'credential_vault_entry.failed';
+export type VaultEntryStatus = 'active' | 'rotated' | 'revoked';
 
-export interface CredentialVaultEntryEvents {
-  emit(event: { name: CredentialVaultEntryEventName; [key: string]: unknown }): void;
-  snapshot(): Readonly<Record<string, number>>;
+export interface StoredVaultEntryMetadata {
+  entryId: string;
+  orgId: string;
+  provider: string;
+  keyVersion: number;
+  status: VaultEntryStatus;
+  sha256Fingerprint: string;
+  ciphertextLength: number;
+  createdAt: number;
+  updatedAt: number;
+  expiresAt: number | null;
+  rotationWindowSeconds: number;
 }
 
-export function createCredentialVaultEntryEvents(
-  write: (line: string) => void = (line) => logger.info(line),
-): CredentialVaultEntryEvents {
-  const counters = new Map<string, number>();
+interface StoredVaultEntryInternal extends StoredVaultEntryMetadata {
+  ciphertext: string;
+  iv: string;
+  authTag: string;
+}
+
+export interface VaultPutResult {
+  metadata: StoredVaultEntryMetadata;
+  duplicate: boolean;
+}
+
+const STAGE_ORDER: Record<RolloutStage, number> = {
+  disabled: 0,
+  canary: 1,
+  percentage: 2,
+  ga: 3,
+};
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+function toPublicMetadata(
+  entry: StoredVaultEntryInternal,
+): StoredVaultEntryMetadata {
   return {
-    emit(event) {
-      const key = event.reason ? `${event.name}.${String(event.reason)}` : event.name;
-      counters.set(key, (counters.get(key) ?? 0) + 1);
-      try {
-        const { name, ...fields } = event;
-        write(JSON.stringify({ service: 'credential-vault-entry', event: name, ...fields }));
-      } catch {
-        // Observability must never break credential entry.
-      }
-    },
-    snapshot: () => Object.fromEntries(counters),
+    entryId: entry.entryId,
+    orgId: entry.orgId,
+    provider: entry.provider,
+    keyVersion: entry.keyVersion,
+    status: entry.status,
+    sha256Fingerprint: entry.sha256Fingerprint,
+    ciphertextLength: entry.ciphertextLength,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+    expiresAt: entry.expiresAt,
+    rotationWindowSeconds: entry.rotationWindowSeconds,
   };
 }
 
-export interface FlagEvaluator {
-  evaluate(name: FeatureFlagName, identifier?: string): boolean;
-}
-
-type VaultWriter = Pick<ProviderCredentialVault, 'put'>;
-
-export interface CredentialVaultEntryOptions {
-  vault?: VaultWriter;
-  flags?: FlagEvaluator;
-  events?: CredentialVaultEntryEvents;
-  /**
-   * Sets `req.user` for verified callers. Production passes `authMiddleware`
-   * (see `backend/src/index.ts`); tests pass a stub.
-   */
-  authenticate: RequestHandler;
+export interface CredentialVaultStoreOptions {
+  initialRollout: StagedRolloutConfig;
   now?: () => number;
-  /** How long a receipt is replayable under its idempotency key. */
-  idempotencyTtlMs?: number;
-  maxIdempotencyRecords?: number;
+  log?: (line: string) => void;
 }
 
-const ENTRY_ROLES = new Set(['admin', 'owner']);
-const DAY_MS = 24 * 60 * 60 * 1000;
-export const DEFAULT_IDEMPOTENCY_TTL_MS = DAY_MS;
+export class CredentialVaultEntryStore {
+  private rollout: StagedRolloutConfig;
+  private readonly now: () => number;
+  private readonly events: CredentialVaultEvents;
+  private readonly log: (line: string) => void;
+  private readonly entries = new Map<string, StoredVaultEntryInternal>();
+  private readonly idempotencyKeys = new Map<string, StoredVaultEntryMetadata>();
+  private readonly counters = new Map<string, number>();
 
-function sendError(res: Response, code: CredentialVaultEntryErrorCode, message: string, field?: string): void {
-  const status = new CredentialVaultEntryError(code, message).status;
-  res.status(status).json({ error: { code, message, status, ...(field ? { field } : {}) } });
+  constructor(options: CredentialVaultStoreOptions) {
+    validateRolloutConfig(options.initialRollout);
+    this.rollout = { ...options.initialRollout };
+    this.now = options.now ?? (() => Date.now());
+    this.log = options.log ?? ((line) => console.info(line));
+    this.events = createCredentialVaultEvents(this.log);
+  }
+
+  private bump(metric: string): void {
+    this.counters.set(metric, (this.counters.get(metric) ?? 0) + 1);
+  }
+
+  private emitStructured(event: string, fields: Record<string, unknown>): void {
+    try {
+      this.log(
+        JSON.stringify({
+          service: 'credential-vault-middleware',
+          event,
+          timestamp: this.now(),
+          ...fields,
+        }),
+      );
+    } catch {
+      // Observability must never fail vault operations.
+    }
+  }
+
+  private compositeKey(orgId: string, entryId: string): string {
+    return `${orgId}:${entryId}`;
+  }
+
+  getRolloutConfig(): Readonly<StagedRolloutConfig> {
+    return {
+      ...this.rollout,
+      allowlistOrgs: this.rollout.allowlistOrgs
+        ? [...this.rollout.allowlistOrgs]
+        : undefined,
+      denylistOrgs: this.rollout.denylistOrgs
+        ? [...this.rollout.denylistOrgs]
+        : undefined,
+    };
+  }
+
+  /**
+   * Advances the rollout stage monotonically (`disabled -> canary -> percentage -> ga`),
+   * or performs an immediate rollback to `disabled` / kill-switch activation.
+   */
+  transitionRollout(
+    next: StagedRolloutConfig,
+    actorId: string,
+  ): Readonly<StagedRolloutConfig> {
+    validateRolloutConfig(next);
+    if (!actorId || actorId.trim().length === 0) {
+      throw new CredentialVaultError(
+        'INVALID_CONFIG',
+        'actorId is required to change rollout stage',
+      );
+    }
+
+    const fromStage = this.rollout.stage;
+    const toStage = next.stage;
+    const isEmergencyRollback =
+      toStage === 'disabled' || next.emergencyKillSwitch === true;
+    const isForwardStep =
+      STAGE_ORDER[toStage] === STAGE_ORDER[fromStage] ||
+      STAGE_ORDER[toStage] === STAGE_ORDER[fromStage] + 1;
+
+    if (!isEmergencyRollback && !isForwardStep) {
+      throw new CredentialVaultError(
+        'INVALID_CONFIG',
+        `illegal rollout transition from ${fromStage} to ${toStage}; advance one stage at a time or roll back to disabled`,
+      );
+    }
+
+    this.rollout = { ...next };
+    this.bump(`stage_transition.${fromStage}_to_${toStage}`);
+    this.emitStructured('credential_vault.stage_changed', {
+      fromStage,
+      toStage,
+      rolloutPercent: next.rolloutPercent,
+      emergencyKillSwitch: Boolean(next.emergencyKillSwitch),
+      actorId,
+    });
+    return this.getRolloutConfig();
+  }
+
+  evaluateAccess(params: {
+    orgId: string;
+    entryId: string;
+    traceId?: string;
+  }): StagedRolloutEvaluation {
+    return evaluateStagedRollout(params, this.rollout, this.events);
+  }
+
+  put(
+    input: CredentialVaultEntryInput,
+    options: { idempotencyKey?: string } = {},
+  ): VaultPutResult {
+    const normalized = normalizeCredentialVaultEntry(input, {
+      nowMs: this.now(),
+      events: this.events,
+    });
+
+    if (options.idempotencyKey) {
+      const replayKey = `${normalized.orgId}:${options.idempotencyKey}`;
+      const existingReplay = this.idempotencyKeys.get(replayKey);
+      if (existingReplay) {
+        this.bump('put.duplicate');
+        return { metadata: { ...existingReplay }, duplicate: true };
+      }
+    }
+
+    const key = this.compositeKey(normalized.orgId, normalized.entryId);
+    const existing = this.entries.get(key);
+    if (existing && normalized.keyVersion <= existing.keyVersion) {
+      throw new CredentialVaultError(
+        'INVALID_ENTRY',
+        `keyVersion ${normalized.keyVersion} must exceed existing version ${existing.keyVersion}`,
+      );
+    }
+
+    const nowMs = this.now();
+    const record: StoredVaultEntryInternal = {
+      entryId: normalized.entryId,
+      orgId: normalized.orgId,
+      provider: normalized.provider,
+      keyVersion: normalized.keyVersion,
+      status: 'active',
+      sha256Fingerprint: sha256(normalized.ciphertext),
+      ciphertextLength: normalized.ciphertextLength,
+      createdAt: existing ? existing.createdAt : nowMs,
+      updatedAt: nowMs,
+      expiresAt: normalized.expiresAt,
+      rotationWindowSeconds: normalized.rotationWindowSeconds,
+      ciphertext: normalized.ciphertext,
+      iv: normalized.iv,
+      authTag: normalized.authTag,
+    };
+
+    this.entries.set(key, record);
+    const meta = toPublicMetadata(record);
+    if (options.idempotencyKey) {
+      this.idempotencyKeys.set(
+        `${normalized.orgId}:${options.idempotencyKey}`,
+        meta,
+      );
+    }
+    this.bump(existing ? 'put.rotated' : 'put.created');
+    this.emitStructured('credential_vault.entry_stored', {
+      orgId: meta.orgId,
+      entryId: meta.entryId,
+      provider: meta.provider,
+      keyVersion: meta.keyVersion,
+      sha256Fingerprint: meta.sha256Fingerprint,
+    });
+    return { metadata: meta, duplicate: false };
+  }
+
+  getMetadata(orgId: string, entryId: string): StoredVaultEntryMetadata | null {
+    const entry = this.entries.get(this.compositeKey(orgId, entryId));
+    return entry ? toPublicMetadata(entry) : null;
+  }
+
+  /**
+   * Returns the sealed envelope only to an explicitly authorized caller with
+   * the `vault:reveal` scope when the entry is active and non-expired.
+   */
+  revealForAuthorizedService(
+    orgId: string,
+    entryId: string,
+    caller: { serviceId: string; scopes: readonly string[] },
+  ): Pick<
+    NormalizedCredentialVaultEntry,
+    'ciphertext' | 'iv' | 'authTag' | 'keyVersion'
+  > | null {
+    if (!caller.scopes.includes('vault:reveal')) {
+      this.bump('reveal.forbidden');
+      throw new CredentialVaultError(
+        'INVALID_ENTRY',
+        'caller lacks required vault:reveal scope',
+      );
+    }
+    const entry = this.entries.get(this.compositeKey(orgId, entryId));
+    if (!entry || entry.status === 'revoked') return null;
+    if (entry.expiresAt !== null && entry.expiresAt <= this.now()) {
+      this.bump('reveal.expired');
+      throw new CredentialVaultError(
+        'EXPIRED_CREDENTIAL',
+        'credential vault entry has expired',
+      );
+    }
+    this.bump('reveal.allowed');
+    this.emitStructured('credential_vault.entry_revealed', {
+      orgId,
+      entryId,
+      keyVersion: entry.keyVersion,
+      serviceId: caller.serviceId,
+    });
+    return {
+      ciphertext: entry.ciphertext,
+      iv: entry.iv,
+      authTag: entry.authTag,
+      keyVersion: entry.keyVersion,
+    };
+  }
+
+  revoke(orgId: string, entryId: string, actorId: string): boolean {
+    const entry = this.entries.get(this.compositeKey(orgId, entryId));
+    if (!entry) return false;
+    entry.status = 'revoked';
+    entry.updatedAt = this.now();
+    this.bump('entry.revoked');
+    this.emitStructured('credential_vault.entry_revoked', {
+      orgId,
+      entryId,
+      actorId,
+    });
+    return true;
+  }
+
+  metricsSnapshot(): Readonly<Record<string, number>> {
+    return {
+      ...this.events.snapshot(),
+      ...Object.fromEntries(this.counters),
+    };
+  }
 }
 
-function requestId(req: Request): string | undefined {
-  const header = req.headers['x-request-id'];
-  return req.requestId ?? (typeof header === 'string' ? header : undefined);
+/** Minimal Express-compatible request/response surface (zero external deps). */
+export interface VaultMiddlewareRequest {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  params?: Record<string, string | undefined>;
+  body?: unknown;
+  credentialVaultRollout?: StagedRolloutEvaluation;
+  validatedVaultEntry?: NormalizedCredentialVaultEntry;
 }
 
-/**
- * Gate on the `credential-vault-entry` flag for the authenticated principal.
- * Runs after authentication; a request without a principal is refused.
- */
-export function credentialVaultEntryFlagGate(
-  options: { flags?: FlagEvaluator; events?: CredentialVaultEntryEvents } = {},
-): RequestHandler {
-  const flags = options.flags ?? featureFlags;
-  const events = options.events ?? createCredentialVaultEntryEvents();
-  return (req: Request, res: Response, next: NextFunction) => {
-    const principal = req.user;
-    if (!principal?.id) {
-      events.emit({ name: 'credential_vault_entry.unauthenticated', requestId: requestId(req) });
-      sendError(res, 'AUTH_REQUIRED', 'Authentication required');
+export interface VaultMiddlewareResponse {
+  setHeader(name: string, value: string): void;
+  status(code: number): VaultMiddlewareResponse;
+  json(payload: unknown): void;
+}
+
+export type VaultNextFunction = (err?: unknown) => void;
+
+function headerValue(
+  headers: Record<string, string | string[] | undefined>,
+  name: string,
+): string | undefined {
+  const raw = headers[name] ?? headers[name.toLowerCase()];
+  if (Array.isArray(raw)) return raw[0];
+  return typeof raw === 'string' && raw.trim().length > 0
+    ? raw.trim()
+    : undefined;
+}
+
+export function createCredentialVaultEntryMiddleware(
+  store: CredentialVaultEntryStore,
+  options: { now?: () => number; log?: (line: string) => void } = {},
+) {
+  const now = options.now ?? (() => Date.now());
+  const log = options.log ?? ((line) => console.info(line));
+
+  return function credentialVaultEntryMiddleware(
+    req: VaultMiddlewareRequest,
+    res: VaultMiddlewareResponse,
+    next: VaultNextFunction,
+  ): void {
+    const bodyObj =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : undefined;
+
+    const orgId =
+      headerValue(req.headers, 'x-org-id') ??
+      (typeof bodyObj?.orgId === 'string' ? bodyObj.orgId : undefined);
+    const entryId =
+      req.params?.entryId ??
+      headerValue(req.headers, 'x-vault-entry-id') ??
+      (typeof bodyObj?.entryId === 'string' ? bodyObj.entryId : undefined);
+    const traceId = headerValue(req.headers, 'x-trace-id');
+
+    if (!orgId || !entryId) {
+      res.status(400).json({
+        error: {
+          code: 'MISSING_VAULT_CONTEXT',
+          message: 'orgId and entryId are required for credential vault access',
+        },
+      });
       return;
     }
-    if (!flags.evaluate(CREDENTIAL_VAULT_ENTRY_FLAG, principal.id)) {
-      events.emit({ name: 'credential_vault_entry.flag_denied', principalId: principal.id, requestId: requestId(req) });
-      sendError(res, 'FEATURE_DISABLED', `Feature '${CREDENTIAL_VAULT_ENTRY_FLAG}' is not available`);
+
+    let evaluation: StagedRolloutEvaluation;
+    try {
+      evaluation = store.evaluateAccess({ orgId, entryId, traceId });
+    } catch (err) {
+      const code =
+        err instanceof CredentialVaultError ? err.code : 'INVALID_ENTRY';
+      res.status(400).json({
+        error: {
+          code,
+          message: err instanceof Error ? err.message : 'invalid vault context',
+        },
+      });
       return;
     }
+
+    res.setHeader('X-Vault-Rollout-Stage', evaluation.stage);
+    res.setHeader('X-Vault-Rollout-Decision', evaluation.reason);
+    res.setHeader('X-Vault-Rollout-Bucket', String(evaluation.bucket));
+    req.credentialVaultRollout = evaluation;
+
+    if (!evaluation.allowed) {
+      const isUnavailable =
+        evaluation.reason === 'denied_disabled' ||
+        evaluation.reason === 'denied_kill_switch';
+      const status = isUnavailable ? 503 : 403;
+      const errorCode =
+        evaluation.reason === 'denied_kill_switch'
+          ? 'VAULT_KILL_SWITCH_ACTIVE'
+          : evaluation.reason === 'denied_disabled'
+            ? 'VAULT_ROLLOUT_DISABLED'
+            : evaluation.reason === 'denied_denylist'
+              ? 'VAULT_ORG_DENIED'
+              : 'VAULT_NOT_IN_ROLLOUT_COHORT';
+      try {
+        log(
+          JSON.stringify({
+            service: 'credential-vault-middleware',
+            event: 'credential_vault.middleware_blocked',
+            orgId,
+            entryId,
+            stage: evaluation.stage,
+            reason: evaluation.reason,
+            status,
+            traceId,
+          }),
+        );
+      } catch {
+        // Never break HTTP handling on log failure.
+      }
+      res.status(status).json({
+        error: {
+          code: errorCode,
+          message: `Credential vault entry blocked (${evaluation.reason})`,
+          stage: evaluation.stage,
+        },
+      });
+      return;
+    }
+
+    const method = (req.method ?? 'GET').toUpperCase();
+    if ((method === 'POST' || method === 'PUT') && req.body !== undefined) {
+      try {
+        const input: CredentialVaultEntryInput = {
+          ...(bodyObj as unknown as CredentialVaultEntryInput),
+          orgId,
+          entryId,
+          traceId,
+        };
+        req.validatedVaultEntry = normalizeCredentialVaultEntry(input, {
+          nowMs: now(),
+        });
+      } catch (err) {
+        const code =
+          err instanceof CredentialVaultError ? err.code : 'INVALID_ENTRY';
+        res.status(422).json({
+          error: {
+            code,
+            message:
+              err instanceof Error
+                ? err.message
+                : 'invalid credential vault entry',
+          },
+        });
+        return;
+      }
+    }
+
     next();
   };
-}
-
-interface IdempotencyRecord {
-  fingerprint: string;
-  expiresAt: number;
-  receipt: CredentialVaultEntryReceipt;
-}
-
-export interface CredentialVaultEntryRouter {
-  router: Router;
-  events: CredentialVaultEntryEvents;
-}
-
-export function createCredentialVaultEntryRouter(options: CredentialVaultEntryOptions): CredentialVaultEntryRouter {
-  const vault = options.vault ?? providerCredentialVault;
-  const flags = options.flags ?? featureFlags;
-  const events = options.events ?? createCredentialVaultEntryEvents();
-  const authenticate = options.authenticate;
-  const now = options.now ?? Date.now;
-  const idempotencyTtlMs = options.idempotencyTtlMs ?? DEFAULT_IDEMPOTENCY_TTL_MS;
-  const maxRecords = options.maxIdempotencyRecords ?? 10_000;
-  const records = new Map<string, IdempotencyRecord>();
-  // Request fingerprints are keyed HMACs, so the in-memory map never holds a plain hash of a secret.
-  const fingerprintKey = randomBytes(32);
-
-  const fingerprint = (request: CredentialVaultEntryRequest) =>
-    createHmac('sha256', fingerprintKey)
-      .update(JSON.stringify([request.provider, request.name, request.kind, request.ttlDays ?? null, request.value]))
-      .digest('hex');
-
-  // Records are kept in insertion order, so the oldest are dropped first.
-  const prune = (at: number) => {
-    for (const [key, record] of records) {
-      if (record.expiresAt <= at) records.delete(key);
-    }
-    while (records.size >= maxRecords) {
-      const oldest = records.keys().next().value;
-      if (oldest === undefined) break;
-      records.delete(oldest);
-    }
-  };
-
-  const router = Router();
-  router.use(authenticate);
-
-  router.get('/availability', (req: Request, res: Response) => {
-    if (!req.user?.id) {
-      sendError(res, 'AUTH_REQUIRED', 'Authentication required');
-      return;
-    }
-    const enabled = flags.evaluate(CREDENTIAL_VAULT_ENTRY_FLAG, req.user.id);
-    events.emit({ name: 'credential_vault_entry.availability', principalId: req.user.id, enabled });
-    const body: CredentialVaultEntryAvailability = { enabled, flag: CREDENTIAL_VAULT_ENTRY_FLAG };
-    res.json({ data: body });
-  });
-
-  router.post('/entries', credentialVaultEntryFlagGate({ flags, events }), (req: Request, res: Response) => {
-    const principal = req.user!;
-    const correlation = requestId(req);
-    if (!ENTRY_ROLES.has(principal.role)) {
-      events.emit({ name: 'credential_vault_entry.forbidden', principalId: principal.id, role: principal.role, requestId: correlation });
-      sendError(res, 'FORBIDDEN', 'Only admins and owners can enter vault credentials');
-      return;
-    }
-
-    let idempotencyKey: string;
-    let request: CredentialVaultEntryRequest;
-    try {
-      idempotencyKey = parseIdempotencyKey(req.headers[IDEMPOTENCY_KEY_HEADER]);
-      request = parseCredentialVaultEntryRequest(req.body);
-    } catch (err) {
-      if (err instanceof CredentialVaultEntryError) {
-        events.emit({ name: 'credential_vault_entry.rejected', reason: err.code, principalId: principal.id, requestId: correlation });
-        sendError(res, err.code, err.message, err.field);
-        return;
-      }
-      throw err;
-    }
-
-    const at = now();
-    prune(at);
-    const scopedKey = `${principal.id}:${idempotencyKey}`;
-    const requestFingerprint = fingerprint(request);
-    const existing = records.get(scopedKey);
-    if (existing && existing.expiresAt > at) {
-      if (existing.fingerprint !== requestFingerprint) {
-        events.emit({ name: 'credential_vault_entry.rejected', reason: 'IDEMPOTENCY_KEY_REUSED', principalId: principal.id, requestId: correlation });
-        sendError(res, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key was already used for a different entry');
-        return;
-      }
-      events.emit({ name: 'credential_vault_entry.replayed', entry: describeCredentialVaultEntry(request), principalId: principal.id, requestId: correlation });
-      res.status(200).json({ data: { ...existing.receipt, replayed: true } });
-      return;
-    }
-
-    try {
-      const ttlDays = request.ttlDays ?? DEFAULT_CREDENTIAL_TTL_DAYS;
-      const metadata = vault.put({
-        provider: request.provider,
-        name: request.name,
-        value: request.value,
-        ttlMs: ttlDays * DAY_MS,
-        actorId: principal.id,
-      });
-      const receipt: CredentialVaultEntryReceipt = {
-        id: metadata.id,
-        provider: metadata.provider,
-        name: metadata.name,
-        kind: request.kind,
-        version: metadata.version,
-        storedAt: metadata.updatedAt.toISOString(),
-        expiresAt: (metadata.expiresAt ?? new Date(metadata.updatedAt.getTime() + ttlDays * DAY_MS)).toISOString(),
-        enteredBy: principal.id,
-        replayed: false,
-      };
-      records.set(scopedKey, { fingerprint: requestFingerprint, expiresAt: at + idempotencyTtlMs, receipt });
-      events.emit({
-        name: 'credential_vault_entry.stored',
-        entry: describeCredentialVaultEntry(request),
-        version: receipt.version,
-        principalId: principal.id,
-        requestId: correlation,
-      });
-      res.status(201).json({ data: receipt });
-    } catch {
-      // Nothing is recorded, so the client can retry with the same key once the vault is healthy again.
-      events.emit({ name: 'credential_vault_entry.failed', reason: 'vault_error', entry: describeCredentialVaultEntry(request), requestId: correlation });
-      sendError(res, 'VAULT_UNAVAILABLE', 'The credential could not be stored; retry with the same Idempotency-Key');
-    }
-  });
-
-  return { router, events };
 }
