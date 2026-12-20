@@ -34,6 +34,7 @@ import {
   isBotUserAgent,
 } from './utilities';
 import { createEdgeErrorResponse } from './errors';
+import { preservedHandlerHeaders } from './responseHeaders';
 import { backendFetch, type ServiceAuthEnv } from './serviceAuth';
 import { prewarmSorobanRpcConnection } from './soroban/pool';
 import { WORKER_JOB_MANIFEST } from './manifest';
@@ -156,6 +157,15 @@ function getHandler(routeKey: string): RouteHandler {
     return handler;
   }
 
+  if (routeKey === 'merchant-dashboard-metric') {
+    const handler: RouteHandler = async (request, env) => {
+      const { handleMerchantDashboardMetric } = await import('./handlers/merchant_dashboard_metric');
+      return handleMerchantDashboardMetric(request, env);
+    };
+    handlerCache.set(routeKey, handler);
+    return handler;
+  }
+
   if (routeKey === 'provider-failover') {
     const handler: RouteHandler = async (request, env, _url, userId, roles) => {
       const { handleProviderFailoverToken } = await import('./handlers/provider_failover/index');
@@ -199,6 +209,7 @@ function classifyRoute(path: string): string {
   if (path === '/api/v1/refund-workflow') return 'refund-workflow';
   if (path === '/api/v1/risk-score/sign') return 'risk-score';
   if (path === '/api/v1/provider-failover/token') return 'provider-failover';
+  if (path === '/api/v1/merchant-dashboard-metric') return 'merchant-dashboard-metric';
   if (path.startsWith('/api/v1/verification')) return 'verification';
   if (path.startsWith('/api/v1/invoice')) return 'invoice';
   if (path.startsWith('/api/v1/stellar')) return 'stellar';
@@ -213,7 +224,7 @@ function classifyRoute(path: string): string {
 // ── Warm-up handler ───────────────────────────────────────────────────────────
 
 /**
- * Called by the Cloudflare cron trigger (wrangler.toml: crons = ["*/5 * * * *"]).
+ * Called by the Cloudflare cron trigger every 5 minutes (crons in wrangler.toml).
  * Pings the backend warm-up endpoint to prevent cold starts on critical paths.
  */
 async function handleBackendWarmup(env: Env): Promise<void> {
@@ -482,6 +493,8 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         'X-Cache': 'MISS',
         'X-RateLimit-Remaining': String(rateLimitResult.remaining),
         'Access-Control-Allow-Origin': '*',
+        // Only the merchant dashboard route keeps its handler's no-store, Allow and trace ID.
+        ...(routeKey === 'merchant-dashboard-metric' ? preservedHandlerHeaders(apiResponse) : {}),
       },
     });
   } catch (error) {
@@ -513,7 +526,7 @@ export default {
 
   /**
    * Handles Cloudflare cron triggers.
-   * Triggered by: crons = ["*/5 * * * *"] in wrangler.toml
+   * Triggered every 5 minutes by the crons in wrangler.toml.
    * Pings the backend warm-up endpoint to prevent cold starts.
    */
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {

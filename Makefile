@@ -272,6 +272,14 @@ test-provider-failover: ## Test short-lived provider failover tokens and the EIP
 		$(CURDIR)/workers/src/handlers/provider_failover/index.test.ts \
 		$(CURDIR)/contracts/escrow/provider_failover.test.ts
 
+.PHONY: test-merchant-dashboard-metric
+test-merchant-dashboard-metric: ## Test the merchant dashboard metric actions: backend module and edge worker
+	$(NPM) --prefix backend run test -- src/merchant_dashboard_metric
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/workers/src/handlers/merchant_dashboard_metric.test.ts \
+		$(CURDIR)/workers/src/index.test.ts \
+		$(CURDIR)/workers/src/responseHeaders.test.ts
+
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down
 	$(call require,$(DOCKER),install Docker Desktop or Docker Engine)
