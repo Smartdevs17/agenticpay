@@ -79,7 +79,8 @@ export type FeatureFlagName =
   | 'cache-warming'
   | 'db-query-profiling'
   | 'db-composite-indexes'
-  | 'credential-vault-entry';
+  | 'credential-vault-entry'
+  | 'pci-vault-entry';
 
 // ─── Runtime state ────────────────────────────────────────────────────────────
 
@@ -202,6 +203,12 @@ const FLAG_DEFINITIONS: FeatureFlagDefinition[] = [
   {
     name: 'credential-vault-entry',
     description: 'Provider credential entry (POST /api/v1/credential-vault/entries); off until rolled out',
+    defaultEnabled: false,
+    strategy: 'none',
+  },
+  {
+    name: 'pci-vault-entry',
+    description: 'PCI vault token reference persistence and Plan DSL rollout; off by default',
     defaultEnabled: false,
     strategy: 'none',
   },
