@@ -10,6 +10,7 @@ import {
   createEscrowSchema,
   fundEscrowSchema,
 } from '../schemas/index.js';
+import { merchantDashboardMetricRequestSchema } from '../merchant_dashboard_metric/contract.js';
 
 export interface RouteRegistration {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -132,6 +133,16 @@ export const API_ROUTE_REGISTRY: RouteRegistration[] = [
     path: '/stellar/payment/{transactionHash}',
     tags: ['Stellar'],
     summary: 'Get Stellar payment status',
+    security: true,
+  },
+  {
+    method: 'POST',
+    path: '/merchant-dashboard-metric',
+    tags: ['Dashboard'],
+    summary: 'Merchant dashboard metrics',
+    description:
+      'Typed actions for the main dashboard: getSummary and getRevenueSeries (months 1-24, default 6). Amounts are exact decimal strings grouped by currency.',
+    requestSchema: merchantDashboardMetricRequestSchema,
     security: true,
   },
   {
