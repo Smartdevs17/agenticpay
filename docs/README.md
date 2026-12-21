@@ -76,6 +76,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Resumable org policy snapshots across backend and ML service](../ml-service/app/org_policy_snapshot/README.md)
 - [API key rotation server actions](../backend/src/events/API_key_rotation/README.md)
 - [Webhook replay receipts](security/webhook-replay-receipts.md)
+- [Session refresh with webhook fan-out](../workers/src/jobs/session_refresh/README.md)
 - [Webhook delivery step-up](../developer-portal/README.md#webhook-delivery-behind-step-up-webauthn)
 - [Worker service tokens and mutual TLS](security/service-tokens.md)
 - [Verification quotas](security/verification-quotas.md)

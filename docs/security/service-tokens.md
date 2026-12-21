@@ -34,7 +34,7 @@ Scopes in use:
 
 | Scope | Used for |
 | --- | --- |
-| `edge:proxy` | Proxied user requests |
+| `edge:proxy` | Proxied user requests and session webhooks; `POST /api/v1/auth/refresh` requires it |
 | `edge:forward-client-ip` | Lets the backend trust `X-Real-IP` as the end-user's IP (used for per-agent verification quotas) |
 | `edge:warmup` | `POST /api/v1/cold-start/warmup`, which requires it |
 

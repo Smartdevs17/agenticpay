@@ -41,6 +41,12 @@ describe('CRITICAL_EVENT_RULES', () => {
     expect(rule.match(event({ action: 'auth.post', resource: 'auth', outcome: 'success' }))).toBe(false);
   });
 
+  it('flags API key rotation but not a routine session refresh (#1754)', () => {
+    const rule = CRITICAL_EVENT_RULES.find((candidate) => candidate.id === 'auth.secret_rotation')!;
+    expect(rule.match(event({ action: 'api-keys.rotate', resource: 'secrets' }))).toBe(true);
+    expect(rule.match(event({ action: 'token.rotated', resource: 'refresh_token' }))).toBe(false);
+  });
+
   it('flags large payments as high severity but ignores small ones', () => {
     const rule = CRITICAL_EVENT_RULES.find((candidate) => candidate.id === 'payment.large_value')!;
 
