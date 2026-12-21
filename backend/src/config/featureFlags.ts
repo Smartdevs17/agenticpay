@@ -78,7 +78,8 @@ export type FeatureFlagName =
   | 'single-flight'
   | 'cache-warming'
   | 'db-query-profiling'
-  | 'db-composite-indexes';
+  | 'db-composite-indexes'
+  | 'credential-vault-entry';
 
 // ─── Runtime state ────────────────────────────────────────────────────────────
 
@@ -197,6 +198,12 @@ const FLAG_DEFINITIONS: FeatureFlagDefinition[] = [
     description: 'Composite index management for optimized query patterns',
     defaultEnabled: true,
     strategy: 'all',
+  },
+  {
+    name: 'credential-vault-entry',
+    description: 'Provider credential entry (POST /api/v1/credential-vault/entries); off until rolled out',
+    defaultEnabled: false,
+    strategy: 'none',
   },
 ];
 

@@ -55,6 +55,7 @@ import {
   revokeAllUserTokens,
   listUserTokenFamilies,
   pruneExpiredTokens,
+  REUSE_GRACE_MS,
 } from '../../auth/token-rotation.js';
 import { getJwtService } from '../../auth/jwt.js';
 import { accessTokenRevocationList } from '../../auth/access-token-revocation.js';
@@ -85,6 +86,13 @@ function makeMockToken(overrides: Partial<Record<string, unknown>> = {}) {
     createdAt: now,
     ...overrides,
   };
+}
+
+/** Runs transactions against the mocked client; `claimed` is how many rows the swap matches. */
+function mockTransaction(claimed = 1) {
+  vi.mocked(prisma.refreshToken.updateMany).mockResolvedValue({ count: claimed } as any);
+  vi.mocked(prisma.refreshToken.create).mockResolvedValue(makeMockToken({ id: 'rt-record-002' }) as any);
+  vi.mocked(prisma.$transaction).mockImplementation(((run: (tx: typeof prisma) => unknown) => run(prisma)) as any);
 }
 
 // ---------------------------------------------------------------------------
@@ -197,13 +205,13 @@ describe('Token Rotation Service — Issue #804', () => {
       vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(existingToken as any);
       // DB fallback: count returns 0 (family not blacklisted)
       vi.mocked(prisma.refreshToken.count).mockResolvedValue(0);
-      const newToken = makeMockToken({ id: 'rt-record-002' });
-      vi.mocked(prisma.$transaction).mockResolvedValue([newToken] as any);
+      mockTransaction();
 
       const result = await rotateRefreshToken('a'.repeat(64));
 
       expect(result.ok).toBe(true);
       if (result.ok) {
+        expect(result.family).toEqual({ familyId: FAMILY_ID, userId: USER_ID, tenantId: TENANT_ID });
         expect(getJwtService().verify(result.accessToken).ok).toBe(true);
         expect(result.refreshToken).toMatch(/^[0-9a-f]{64}$/);
         expect(result.refreshTokenExpiresAt).toBeInstanceOf(Date);
@@ -214,18 +222,47 @@ describe('Token Rotation Service — Issue #804', () => {
       const existingToken = makeMockToken();
       vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(existingToken as any);
       vi.mocked(prisma.refreshToken.count).mockResolvedValue(0);
-      vi.mocked(prisma.$transaction).mockResolvedValue([makeMockToken()] as any);
+      mockTransaction();
 
       await rotateRefreshToken('b'.repeat(64));
 
       expect(prisma.$transaction).toHaveBeenCalledOnce();
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { id: existingToken.id, revoked: false },
+        data: { revoked: true, revokedAt: expect.any(Date), revokeReason: 'rotated' },
+      });
+      expect(prisma.refreshToken.create).toHaveBeenCalledOnce();
+    });
+
+    it('should issue nothing when a concurrent request already swapped the token (#1754)', async () => {
+      vi.mocked(prisma.refreshToken.findUnique)
+        .mockResolvedValueOnce(makeMockToken() as any)
+        .mockResolvedValueOnce(makeMockToken({ revoked: true, revokeReason: 'rotated' }) as any);
+      vi.mocked(prisma.refreshToken.count).mockResolvedValue(0);
+      mockTransaction(0);
+
+      const result = await rotateRefreshToken('b'.repeat(64));
+
+      expect(result).toEqual({ ok: false, reason: 'already_rotated' });
+      expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+      expect(auditService.logAction).not.toHaveBeenCalled();
+    });
+
+    it('should report the session as revoked when it ended while the token was being swapped (#1754)', async () => {
+      vi.mocked(prisma.refreshToken.findUnique)
+        .mockResolvedValueOnce(makeMockToken() as any)
+        .mockResolvedValueOnce(makeMockToken({ revoked: true, revokeReason: 'family_revoked' }) as any);
+      vi.mocked(prisma.refreshToken.count).mockResolvedValue(0);
+      mockTransaction(0);
+
+      expect(await rotateRefreshToken('b'.repeat(64))).toEqual({ ok: false, reason: 'revoked' });
     });
 
     it('should emit a token.rotated audit event on success', async () => {
       const existingToken = makeMockToken();
       vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(existingToken as any);
       vi.mocked(prisma.refreshToken.count).mockResolvedValue(0);
-      vi.mocked(prisma.$transaction).mockResolvedValue([makeMockToken()] as any);
+      mockTransaction();
 
       await rotateRefreshToken('c'.repeat(64));
       await Promise.resolve(); // let fire-and-forget settle
@@ -239,7 +276,7 @@ describe('Token Rotation Service — Issue #804', () => {
       const existingToken = makeMockToken();
       vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(existingToken as any);
       vi.mocked(prisma.refreshToken.count).mockResolvedValue(0);
-      vi.mocked(prisma.$transaction).mockResolvedValue([makeMockToken()] as any);
+      mockTransaction();
 
       const result = await rotateRefreshToken('d'.repeat(64));
 
@@ -327,6 +364,81 @@ describe('Token Rotation Service — Issue #804', () => {
           userId: USER_ID,
         }),
       );
+    });
+
+    it('should name the family only when the reuse ended a live session (#1754)', async () => {
+      const reused = makeMockToken({
+        revoked: true,
+        revokeReason: 'rotated',
+        revokedAt: new Date(Date.now() - REUSE_GRACE_MS - 1),
+      });
+      vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(reused as any);
+      vi.mocked(prisma.refreshToken.updateMany).mockResolvedValueOnce({ count: 1 } as any);
+
+      expect(await rotateRefreshToken('g'.repeat(64))).toEqual({
+        ok: false,
+        reason: 'family_compromised',
+        family: { familyId: FAMILY_ID, userId: USER_ID, tenantId: TENANT_ID },
+      });
+
+      vi.mocked(prisma.refreshToken.updateMany).mockResolvedValueOnce({ count: 0 } as any);
+      vi.mocked(prisma.refreshToken.count).mockResolvedValue(0);
+      expect(await rotateRefreshToken('g'.repeat(64))).toEqual({ ok: false, reason: 'family_compromised' });
+    });
+
+    it('should also revoke a token that a concurrent rotation was still saving (#1754)', async () => {
+      vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(
+        makeMockToken({ revoked: true, revokeReason: 'rotated', revokedAt: new Date(0) }) as any,
+      );
+      // The first pass waits for the rotation and matches nothing; its new token is visible afterwards.
+      vi.mocked(prisma.refreshToken.updateMany)
+        .mockResolvedValueOnce({ count: 0 } as any)
+        .mockResolvedValueOnce({ count: 1 } as any);
+      vi.mocked(prisma.refreshToken.count).mockResolvedValueOnce(1);
+
+      expect(await rotateRefreshToken('g'.repeat(64))).toMatchObject({
+        reason: 'family_compromised',
+        family: { familyId: FAMILY_ID },
+      });
+    });
+
+    it('should blacklist the family in Redis when a token is reused (#1754)', async () => {
+      const redis = { get: vi.fn().mockResolvedValue(null), set: vi.fn().mockResolvedValue('OK') };
+      vi.mocked(getSharedRateLimitRedis).mockResolvedValue(redis as any);
+      vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(
+        makeMockToken({ revoked: true, revokeReason: 'rotated', revokedAt: new Date(0) }) as any,
+      );
+      vi.mocked(prisma.refreshToken.updateMany).mockResolvedValueOnce({ count: 1 } as any);
+
+      expect(await rotateRefreshToken('g'.repeat(64))).toMatchObject({ family: { familyId: FAMILY_ID } });
+      expect(redis.set).toHaveBeenCalledWith(
+        expect.stringContaining(FAMILY_ID),
+        'replay_detected',
+        'EX',
+        expect.any(Number),
+      );
+    });
+
+    it('should not end the session when the token was rotated moments ago (#1754)', async () => {
+      const justRotated = makeMockToken({ revoked: true, revokeReason: 'rotated', revokedAt: new Date() });
+      vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(justRotated as any);
+
+      expect(await rotateRefreshToken('g'.repeat(64))).toEqual({ ok: false, reason: 'already_rotated' });
+      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['expired', 'expired'],
+      ['manual_revocation', 'revoked'],
+      ['sign_out_all', 'revoked'],
+      ['family_revoked', 'revoked'],
+    ])('should not call a token revoked as %s theft (#1754)', async (revokeReason, reason) => {
+      vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(
+        makeMockToken({ revoked: true, revokeReason, revokedAt: new Date(0) }) as any,
+      );
+
+      expect(await rotateRefreshToken('g'.repeat(64))).toEqual({ ok: false, reason });
+      expect(prisma.refreshToken.updateMany).not.toHaveBeenCalled();
     });
 
     it('should return family_compromised when family is blacklisted in DB (isRevokedFamily)', async () => {
@@ -749,7 +861,7 @@ describe('Access token revocation on refresh-token events — Issue #1014', () =
     const familyId = familyOf(issued.accessToken);
     vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(makeMockToken({ familyId }) as any);
     vi.mocked(prisma.refreshToken.count).mockResolvedValue(0);
-    vi.mocked(prisma.$transaction).mockResolvedValue([makeMockToken({ id: 'rt-new', familyId }), {}] as any);
+    mockTransaction();
 
     const rotated = await rotateRefreshToken('raw-token');
 
@@ -764,11 +876,13 @@ describe('Access token revocation on refresh-token events — Issue #1014', () =
     const victim = await issueTokenFamily(USER_ID, TENANT_ID);
     const bystander = await issueTokenFamily(USER_ID, TENANT_ID);
     const familyId = familyOf(victim.accessToken);
-    vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(makeMockToken({ familyId, revoked: true }) as any);
+    vi.mocked(prisma.refreshToken.findUnique).mockResolvedValue(
+      makeMockToken({ familyId, revoked: true, revokeReason: 'rotated' }) as any,
+    );
 
     const result = await rotateRefreshToken('replayed-token');
 
-    expect(result).toEqual({ ok: false, reason: 'family_compromised' });
+    expect(result).toMatchObject({ ok: false, reason: 'family_compromised' });
     expect(getJwtService().verify(victim.accessToken)).toEqual({ ok: false, reason: 'revoked' });
     expect(getJwtService().verify(bystander.accessToken).ok).toBe(true);
   });

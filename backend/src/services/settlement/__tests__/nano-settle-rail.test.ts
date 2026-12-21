@@ -40,6 +40,21 @@ describe('Nano address and amount helpers (#1004)', () => {
     expect(() => xnoToRaw(Number.NaN)).toThrow(/invalid/i);
   });
 
+  it('converts decimal XNO amounts to exact raw', () => {
+    expect(xnoToRaw(0.1)).toBe(10n ** 29n);
+    expect(xnoToRaw(0.3)).toBe(3n * 10n ** 29n);
+    expect(xnoToRaw(12.345)).toBe(12_345n * 10n ** 27n);
+    expect(xnoToRaw(1e-7)).toBe(10n ** 23n);
+    expect(xnoToRaw(1.5e-7)).toBe(15n * 10n ** 22n);
+    expect(xnoToRaw(1e-30)).toBe(1n);
+    expect(xnoToRaw(1e21)).toBe(10n ** 51n);
+  });
+
+  it('refuses amounts finer than one raw instead of rounding them', () => {
+    expect(() => xnoToRaw(1e-31)).toThrow(/invalid/i);
+    expect(() => xnoToRaw(1.5e-30)).toThrow(/invalid/i);
+  });
+
   it('resolves the settlement rail per asset', () => {
     expect(resolveSettlementRail('XNO')).toBe('nano');
     expect(resolveSettlementRail('xno')).toBe('nano');
@@ -62,6 +77,18 @@ describe('Nano escrow hold (#1004)', () => {
     expect(escrow.holdBlock.amountXno).toBe(4);
     expect(rail.getBalanceXno(PAYER)).toBe(6);
     expect(rail.getBalanceXno(escrow.escrowAccount)).toBe(4);
+  });
+
+  it('holds and debits a decimal amount exactly in raw', () => {
+    const rail = buildRail();
+    rail.fundAccount(PAYER, 1);
+
+    const escrow = rail.holdEscrow({ payer: PAYER, payee: PAYEE, amountXno: 0.1, escrowId: 'esc_dec' });
+
+    expect(escrow.amountRaw).toBe((10n ** 29n).toString());
+    expect(escrow.holdBlock.amountRaw).toBe((10n ** 29n).toString());
+    expect(rail.getBalanceRaw(PAYER)).toBe(9n * 10n ** 29n);
+    expect(escrow.holdBlock.balance).toBe((9n * 10n ** 29n).toString());
   });
 
   it('rejects a hold when the payer has insufficient balance', () => {

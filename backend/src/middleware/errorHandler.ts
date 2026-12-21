@@ -118,7 +118,8 @@ export function normalizeErrorCode(code?: string, status = 500): string {
 // ── Prisma Error Translation ──────────────────────────────────────────────────
 
 export function mapPrismaError(err: unknown): AppError | null {
-  if (!err || typeof err !== 'object') return null;
+  // AppError also has a `code`, which must not be read as a Prisma one.
+  if (!err || typeof err !== 'object' || err instanceof AppError) return null;
 
   const prismaErr = err as { code?: string; name?: string; message?: string };
   // Check for PrismaClientKnownRequestError

@@ -78,7 +78,9 @@ export const CRITICAL_EVENT_RULES: CriticalEventRule[] = [
     id: 'auth.secret_rotation',
     severity: 'high',
     description: 'API key or secret created, rotated or revoked',
-    match: (event) => has(event, 'api-keys', 'apikey', 'secrets', 'rotate', 'credential'),
+    // Every session refresh logs token.rotated; that is routine, not a secret rotation.
+    match: (event) =>
+      action(event) !== 'token.rotated' && has(event, 'api-keys', 'apikey', 'secrets', 'rotate', 'credential'),
   },
   {
     id: 'auth.failure',

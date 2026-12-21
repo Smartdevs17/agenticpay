@@ -160,6 +160,11 @@ lint-frontend: ## Lint the frontend
 lint-contracts: ## Type-check EVM contract scripts and tests
 	$(NPM) --prefix $(EVM) run lint
 
+.PHONY: adr-validate
+adr-validate: ## Validate the ADR corpus in docs/adr (same check CI runs)
+	$(call step,Validating architecture decision records)
+	$(NODE) docs/adr/validate.mjs
+
 .PHONY: lint-packages
 lint-packages: ## Lint packages (PKG=name to narrow, e.g. PKG=types)
 	$(call timed,lint-packages,$(NPM) run lint:packages$(if $(PKG), -- --filter="$(call pkg_filter,$(PKG))"))
@@ -214,8 +219,8 @@ test-contracts-relayer: ## Run settlement proof relay Foundry tests
 	$(call timed,test-contracts-relayer,$(FORGE) test --root $(RELAYER))
 
 .PHONY: test-tooling
-test-tooling: ## Test repo tooling: Makefile, turbo config, docs index
-	$(NODE) --test scripts/*.test.mjs scripts/*/*.test.mjs
+test-tooling: ## Test repo tooling: Makefile, turbo config, docs index, ADR validator
+	$(NODE) --test scripts/*.test.mjs scripts/*/*.test.mjs docs/adr/validate.test.mjs
 
 .PHONY: fraud-signal test-fraud-signal
 fraud-signal: test-fraud-signal ## Run focused fraud signal and receipt tests
@@ -266,6 +271,26 @@ test-provider-failover: ## Test short-lived provider failover tokens and the EIP
 	$(NPM) --prefix developer-portal exec -- vitest run \
 		$(CURDIR)/workers/src/handlers/provider_failover/index.test.ts \
 		$(CURDIR)/contracts/escrow/provider_failover.test.ts
+
+.PHONY: test-merchant-dashboard-metric
+test-merchant-dashboard-metric: ## Test the merchant dashboard metric actions: backend module and edge worker
+	$(NPM) --prefix backend run test -- src/merchant_dashboard_metric
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/workers/src/handlers/merchant_dashboard_metric.test.ts \
+		$(CURDIR)/workers/src/index.test.ts \
+		$(CURDIR)/workers/src/responseHeaders.test.ts
+
+.PHONY: test-session-refresh
+test-session-refresh: ## Test session refresh: shared contract, edge job, token rotation and webhook fan-out
+	$(NPM) --prefix backend run test -- \
+		src/routes/__tests__/session-refresh.edge.test.ts \
+		src/routes/__tests__/token-refresh.test.ts \
+		src/services/__tests__/auditService.test.ts \
+		src/audit/__tests__/alerting.test.ts
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/packages/payment-types/session_refresh.test.ts \
+		$(CURDIR)/workers/src/jobs/session_refresh/index.test.ts \
+		$(CURDIR)/workers/src/index.test.ts
 
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down

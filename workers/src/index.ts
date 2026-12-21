@@ -34,6 +34,7 @@ import {
   isBotUserAgent,
 } from './utilities';
 import { createEdgeErrorResponse } from './errors';
+import { preservedHandlerHeaders } from './responseHeaders';
 import { backendFetch, type ServiceAuthEnv } from './serviceAuth';
 import { prewarmSorobanRpcConnection } from './soroban/pool';
 import { WORKER_JOB_MANIFEST } from './manifest';
@@ -156,6 +157,15 @@ function getHandler(routeKey: string): RouteHandler {
     return handler;
   }
 
+  if (routeKey === 'merchant-dashboard-metric') {
+    const handler: RouteHandler = async (request, env) => {
+      const { handleMerchantDashboardMetric } = await import('./handlers/merchant_dashboard_metric');
+      return handleMerchantDashboardMetric(request, env);
+    };
+    handlerCache.set(routeKey, handler);
+    return handler;
+  }
+
   if (routeKey === 'provider-failover') {
     const handler: RouteHandler = async (request, env, _url, userId, roles) => {
       const { handleProviderFailoverToken } = await import('./handlers/provider_failover/index');
@@ -199,6 +209,7 @@ function classifyRoute(path: string): string {
   if (path === '/api/v1/refund-workflow') return 'refund-workflow';
   if (path === '/api/v1/risk-score/sign') return 'risk-score';
   if (path === '/api/v1/provider-failover/token') return 'provider-failover';
+  if (path === '/api/v1/merchant-dashboard-metric') return 'merchant-dashboard-metric';
   if (path.startsWith('/api/v1/verification')) return 'verification';
   if (path.startsWith('/api/v1/invoice')) return 'invoice';
   if (path.startsWith('/api/v1/stellar')) return 'stellar';
@@ -213,7 +224,7 @@ function classifyRoute(path: string): string {
 // ── Warm-up handler ───────────────────────────────────────────────────────────
 
 /**
- * Called by the Cloudflare cron trigger (wrangler.toml: crons = ["*/5 * * * *"]).
+ * Called by the Cloudflare cron trigger every 5 minutes (crons in wrangler.toml).
  * Pings the backend warm-up endpoint to prevent cold starts on critical paths.
  */
 async function handleBackendWarmup(env: Env): Promise<void> {
@@ -247,6 +258,24 @@ async function handleDirectDebitMandateAudit(env: Env): Promise<void> {
   }
 }
 
+async function handleFxConversionDelivery(env: Env): Promise<void> {
+  try {
+    const { runFxConversionBatch } = await import('./jobs/FX_conversion');
+    await runFxConversionBatch(env);
+  } catch (err) {
+    console.error('[fx-conversion] delivery run failed:', err);
+  }
+}
+
+async function handleSessionEventRetry(env: Env): Promise<void> {
+  try {
+    const { retrySessionEvents } = await import('./jobs/session_refresh/index');
+    await retrySessionEvents(env);
+  } catch (err) {
+    console.error('[session-refresh] webhook retry run failed:', err);
+  }
+}
+
 async function handleSorobanRpcWarmup(env: Env): Promise<void> {
   const rpcUrl = env.SOROBAN_RPC_URL?.trim();
   if (!rpcUrl) return;
@@ -264,6 +293,8 @@ async function handleScheduled(env: Env): Promise<void> {
     'backend-warmup': handleBackendWarmup,
     'soroban-rpc-warmup': handleSorobanRpcWarmup,
     'direct-debit-mandate-audit': handleDirectDebitMandateAudit,
+    'fx-conversion-delivery': handleFxConversionDelivery,
+    'session-event-retry': handleSessionEventRetry,
   } as const;
   await Promise.all(
     WORKER_JOB_MANIFEST
@@ -274,7 +305,7 @@ async function handleScheduled(env: Env): Promise<void> {
 
 // ── Main request handler ──────────────────────────────────────────────────────
 
-async function handleRequest(request: Request, env: Env): Promise<Response> {
+async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
@@ -390,6 +421,16 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     return runWebhookDeliveryJob(request, env);
   }
 
+  // ── Session refresh job (#1754) ────────────────────────────────────────────
+  // Runs before the auth guard: clients refresh because their access token has
+  // expired. The refresh token in the body is the credential. Matches every
+  // path the backend serves it on: Express ignores case and a trailing slash,
+  // and /api without a version means v1.
+  if (/^\/api(\/v1)?\/auth\/refresh\/?$/i.test(path)) {
+    const { runSessionRefreshJob } = await import('./jobs/session_refresh/index');
+    return runSessionRefreshJob(request, env, ctx ? { waitUntil: (work) => ctx.waitUntil(work) } : {});
+  }
+
   // ── Auth guard for non-public paths ────────────────────────────────────────
   const isPublicPath = PUBLIC_PATHS.some(
     (p) => path === p || path.startsWith(p + '/')
@@ -472,6 +513,8 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
         'X-Cache': 'MISS',
         'X-RateLimit-Remaining': String(rateLimitResult.remaining),
         'Access-Control-Allow-Origin': '*',
+        // Only the merchant dashboard route keeps its handler's no-store, Allow and trace ID.
+        ...(routeKey === 'merchant-dashboard-metric' ? preservedHandlerHeaders(apiResponse) : {}),
       },
     });
   } catch (error) {
@@ -489,9 +532,9 @@ export default {
   /**
    * Handles incoming HTTP requests.
    */
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     try {
-      return await handleRequest(request, env);
+      return await handleRequest(request, env, ctx);
     } catch (error) {
       return createEdgeErrorResponse({
         code: 'ERR_INTERNAL',
@@ -503,7 +546,7 @@ export default {
 
   /**
    * Handles Cloudflare cron triggers.
-   * Triggered by: crons = ["*/5 * * * *"] in wrangler.toml
+   * Triggered every 5 minutes by the crons in wrangler.toml.
    * Pings the backend warm-up endpoint to prevent cold starts.
    */
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {

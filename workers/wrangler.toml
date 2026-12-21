@@ -24,6 +24,8 @@ id = "YOUR_KV_CACHE_ID"
 # PKCS#8 Ed25519) and PROVIDER_FAILOVER_TOKEN_KEY_ID; tokens live at most 120 s.
 # Direct debit audit (#1835): the cron re-verifies the backend mandate audit
 # chain; the backend must grant this worker's key the edge:direct-debit-audit scope.
+# Session refresh (#1754): undelivered webhook events wait in the EDGE_CACHE
+# namespace for up to 3 days and the cron retries them.
 [[mtls_certificates]]
 binding = "BACKEND_MTLS"
 certificate_id = "YOUR_MTLS_CERTIFICATE_ID"

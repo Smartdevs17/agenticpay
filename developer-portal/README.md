@@ -216,6 +216,18 @@ The rules are in `packages/plan-dsl/README.md`.
 request is refused. Plans, reports and quarantines are kept in memory per
 instance.
 
+## Merchant onboarding
+
+`POST /merchant_onboarding` starts (`{ action: "start", merchant }`) or resumes
+(`{ action: "resume", merchantId }`) a merchant's onboarding. It needs a step-up.
+`GET /merchant_onboarding?merchantId=` reads progress with an operator session.
+Steps fail independently. The response is 200 when the merchant is live, 202
+when a required step can be retried, and 422 when a required step needs a fix.
+It lists every step, and `resume` reruns only the steps that have not succeeded.
+Set `MERCHANT_ONBOARDING_API_URL` and `MERCHANT_ONBOARDING_API_TOKEN`; without
+them the endpoints answer 503. The step plan, failure rules and events are in
+`app/merchant_onboarding/README.md`.
+
 ## Ledger write client
 
 `components/ledger_write.ts` exports `writeLedgerEntry(input)`. It fetches a

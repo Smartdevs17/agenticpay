@@ -125,6 +125,7 @@ import { escrowRouter } from './routes/escrow.js';
 import { fxRouter } from './routes/fx.js';
 import { crossBorderRouter } from './routes/cross-border.js';
 import { multisigRouter } from './routes/multisig.js';
+import { MERCHANT_DASHBOARD_METRIC_PATH, merchantDashboardMetricRoutes } from './merchant_dashboard_metric/index.js';
 import { fiatPaymentsRouter } from './routes/fiat-payments.js';
 import { paymentLinksRouter } from './routes/payment-links.js';
 import { taxRouter } from './routes/tax.js';
@@ -155,6 +156,8 @@ import { bullMQMonitorRouter } from './routes/bullmq-monitor.js';
 import { fileUploadRouter } from './routes/file-upload.js';
 import { credentialRotationRouter } from './routes/credential-rotation.js';
 import { providerCredentialsRouter } from './routes/provider-credentials.js';
+import { createCredentialVaultEntryRouter } from './middleware/credential_vault_entry.js';
+import { authMiddleware } from './middleware/auth.js';
 import zkIdentityRouter from './routes/zk-identity.js';
 import { coldStartMonitorRouter } from './routes/cold-start-monitor.js';
 import { rateLimitAnalyticsRouter } from './routes/rate-limit-analytics.js';
@@ -334,6 +337,7 @@ app.use('/api/v1/nano', nanoRouter);
 app.use('/api/v1/gdpr', gdprRouter);
 app.use('/api/v1/escrow', escrowRouter);
 app.use('/api/v1/multisig', multisigRouter);
+app.use(MERCHANT_DASHBOARD_METRIC_PATH, merchantDashboardMetricRoutes);
 app.use('/api/v1/webhooks', webhooksRouter);
 app.use('/api/v1/webhooks', webhooksDlqRouter);
 app.use('/api/v1/api-versions', apiVersionsRouter);
@@ -356,6 +360,8 @@ app.use('/api/v1/uploads', fileUploadRouter);
 // Credential rotation management with dual-key overlap and audit trail (Issue #395)
 app.use('/api/v1/credentials', credentialRotationRouter);
 app.use('/api/v1/provider-credentials', providerCredentialsRouter);
+// Credential vault entry, behind the credential-vault-entry feature flag (#1749).
+app.use('/api/v1/credential-vault', createCredentialVaultEntryRouter({ authenticate: authMiddleware }).router);
 
 // Microservices service mesh — registry, discovery, circuit breakers
 app.use('/api/v1/service-mesh', serviceMeshRouter);

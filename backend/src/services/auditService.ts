@@ -254,7 +254,7 @@ export class AuditService {
 
     const sanitized = { ...(body as Record<string, unknown>) };
     const sensitiveFields = [
-      'password', 'token', 'apiKey', 'secret', 'creditCard', 'ssn',
+      'password', 'token', 'refreshToken', 'apiKey', 'secret', 'creditCard', 'ssn',
       'documentNumber', 'fileContent', 'dateOfBirth',
     ];
 
