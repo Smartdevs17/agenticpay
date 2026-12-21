@@ -39,6 +39,7 @@ import { reportsRouter } from './reports.js';
 import { reconciliationRouter } from './reconciliation.js';
 import { formsRouter } from './forms.js';
 import { webhooksRouter } from './webhooks.js';
+import { sessionRefreshRouter } from './token-refresh.js';
 import webhooksDlqRouter from './webhooks-dlq.js';
 import { webhookHandlersRouter } from './webhookHandlers.js';
 import { disputeRoutes } from '../disputes/index.js';
@@ -242,6 +243,7 @@ export function createApiV1Router(options: CreateApiV1RouterOptions = {}): Route
   router.use('/3ds', threeDSRouter);
   router.use('/merchant-risk', merchantRiskRouter);
   router.use('/chargebacks', chargebacksRouter);
+  router.use('/auth', sessionRefreshRouter);
 
   router.get('/compression/metrics', (_req: Request, res: Response) => {
     res.json(getCompressionMetrics());
@@ -259,7 +261,7 @@ export const apiV1Router: Router = createApiV1Router();
 
 // Domain groups for direct access
 export const healthRoutes = { healthRouter, coldStartMonitorRouter };
-export const authRoutes = { twoFactorAuthRouter, credentialRotationRouter, providerCredentialsRouter };
+export const authRoutes = { twoFactorAuthRouter, credentialRotationRouter, providerCredentialsRouter, sessionRefreshRouter };
 export const invoiceRoutes = { invoiceRouter, catalogRouter };
 export const paymentRoutes = {
   stellarRouter,

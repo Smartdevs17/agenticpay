@@ -53,10 +53,10 @@ describe('AuditService outcome logging (#793)', () => {
     const entry = await service.logAction({
       action: 'auth.post',
       resource: 'auth',
-      request: { method: 'POST', path: '/api/v1/auth/login', body: { password: 'hunter2', apiKey: 'abc' } },
+      request: { method: 'POST', path: '/api/v1/auth/login', body: { password: 'hunter2', apiKey: 'abc', refreshToken: 'rt' } },
     });
 
-    expect(entry.requestBody).toEqual({ password: '[REDACTED]', apiKey: '[REDACTED]' });
+    expect(entry.requestBody).toEqual({ password: '[REDACTED]', apiKey: '[REDACTED]', refreshToken: '[REDACTED]' });
   });
 
   it('keeps the hash chain valid after logging outcomes', async () => {

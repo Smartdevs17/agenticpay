@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import worker, { type Env } from './index';
+import { PENDING_EVENT_PREFIX, WEBHOOK_EVENTS_PATH } from './jobs/session_refresh/index';
 
 function memoryKv(): KVNamespace {
   const store = new Map<string, string>();
@@ -9,6 +10,13 @@ function memoryKv(): KVNamespace {
       store.set(key, value);
     },
     getWithMetadata: async () => ({ value: null, metadata: null }),
+    delete: async (key: string) => {
+      store.delete(key);
+    },
+    list: async ({ prefix }: { prefix: string }) => ({
+      keys: [...store.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name })),
+      list_complete: true,
+    }),
   } as unknown as KVNamespace;
 }
 
@@ -98,5 +106,102 @@ describe('edge routing for the merchant dashboard metric', () => {
     expect(response.headers.get('x-trace-id')).toBeNull();
     expect(await response.json()).toMatchObject({ error: { code: 'ERR_AUTH_UNAUTHENTICATED' } });
     expect(backend).not.toHaveBeenCalled();
+  });
+});
+
+describe('edge routing for session refresh', () => {
+  const family = { familyId: 'fam-1', userId: 'user-1', tenantId: 'tenant-1' };
+  const refresh = (path = '/api/v1/auth/refresh') =>
+    new Request(`https://edge.test${path}`, {
+      method: 'POST',
+      headers: { 'cf-ray': 'ray-edge', Authorization: 'Bearer expired' },
+      body: JSON.stringify({ refreshToken: 'a'.repeat(64) }),
+    });
+
+  function setupRefresh() {
+    const { env, backend } = setup();
+    backend.mockImplementation(async (url: string) =>
+      url.endsWith('/auth/refresh')
+        ? Response.json({
+            accessToken: 'a.b.c',
+            accessTokenExpiresAt: '2026-12-21T00:15:00.000Z',
+            refreshToken: 'b'.repeat(64),
+            refreshTokenExpiresAt: '2026-12-28T00:00:00.000Z',
+            family,
+          })
+        : new Response(null, { status: 202 }),
+    );
+    const background: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (work: Promise<unknown>) => background.push(work) } as unknown as ExecutionContext;
+    const webhooks = () => backend.mock.calls.filter(([url]) => url.endsWith(WEBHOOK_EVENTS_PATH));
+    return { env, backend, ctx, background, webhooks };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  it('refreshes without a valid access token and leaves the webhook to waitUntil', async () => {
+    const { env, ctx, background, webhooks } = setupRefresh();
+
+    const response = await worker.fetch(refresh(), env, ctx);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(background).toHaveLength(1);
+    await Promise.all(background);
+    expect(webhooks()).toHaveLength(1);
+  });
+
+  it.each([
+    '/api/v1/auth/refresh/',
+    '/api/v1/Auth/REFRESH',
+    '/api/auth/refresh',
+  ])('runs the job for %s, which the backend serves too', async (path) => {
+    const { env, ctx, background, webhooks } = setupRefresh();
+
+    const response = await worker.fetch(refresh(path), env, ctx);
+
+    expect(await response.json()).not.toHaveProperty('family');
+    await Promise.all(background);
+    expect(webhooks()).toHaveLength(1);
+  });
+
+  it('still applies the edge rate limit', async () => {
+    const { env, backend, ctx } = setupRefresh();
+    env.EDGE_CACHE = { ...memoryKv(), get: async () => '100' } as unknown as KVNamespace;
+
+    const response = await worker.fetch(refresh(), env, ctx);
+
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({ error: { retryAfter: expect.any(Number) } });
+    expect(backend).not.toHaveBeenCalled();
+  });
+
+  it('answers 500 without spending the token when KV is down', async () => {
+    const { env, backend, ctx } = setupRefresh();
+    const down = async () => {
+      throw new Error('KV unavailable');
+    };
+    env.EDGE_CACHE = { ...memoryKv(), get: down, put: down } as unknown as KVNamespace;
+
+    expect((await worker.fetch(refresh(), env, ctx)).status).toBe(500);
+    expect(backend).not.toHaveBeenCalled();
+  });
+
+  it('sends stored events from the cron', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { env, ctx, background, webhooks } = setupRefresh();
+    const event = { id: 'evt-1', type: 'session.refreshed', occurredAt: '2026-12-21T00:00:00.000Z', ...family };
+    await env.EDGE_CACHE.put(`${PENDING_EVENT_PREFIX}1`, JSON.stringify(event));
+
+    await worker.scheduled({} as ScheduledEvent, env, ctx);
+    await Promise.all(background);
+
+    expect(webhooks()).toHaveLength(1);
+    expect(JSON.parse(String(webhooks()[0][1]?.body))).toMatchObject({ idempotencyKey: 'evt-1', merchantId: 'tenant-1' });
+    expect(await env.EDGE_CACHE.get(`${PENDING_EVENT_PREFIX}1`)).toBeNull();
   });
 });

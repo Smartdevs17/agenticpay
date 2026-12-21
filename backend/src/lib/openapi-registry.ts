@@ -137,6 +137,15 @@ export const API_ROUTE_REGISTRY: RouteRegistration[] = [
   },
   {
     method: 'POST',
+    path: '/auth/refresh',
+    tags: ['Auth'],
+    summary: 'Refresh a session',
+    description:
+      'Swaps a single-use refresh token for a new access and refresh token. Refusals carry the reason in error.details.reason.',
+    security: false,
+  },
+  {
+    method: 'POST',
     path: '/merchant-dashboard-metric',
     tags: ['Dashboard'],
     summary: 'Merchant dashboard metrics',

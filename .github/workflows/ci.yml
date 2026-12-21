@@ -43,10 +43,13 @@ jobs:
       frontend:  ${{ steps.filter.outputs.frontend }}
       developer-portal: ${{ steps.filter.outputs['developer-portal'] }}
       merchant-dashboard-metric: ${{ steps.filter.outputs['merchant-dashboard-metric'] }}
+      session-refresh: ${{ steps.filter.outputs['session-refresh'] }}
       contracts: ${{ steps.filter.outputs.contracts }}
       tooling:   ${{ steps.filter.outputs.tooling }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
@@ -61,6 +64,19 @@ jobs:
               - 'backend/src/merchant_dashboard_metric/**'
               - 'workers/src/*.ts'
               - 'workers/src/handlers/merchant_dashboard_metric*'
+            session-refresh:
+              - 'workers/src/*.ts'
+              - 'workers/src/jobs/session_refresh/**'
+              - 'packages/payment-types/session_refresh*'
+              - 'backend/src/auth/**'
+              - 'backend/src/routes/token-refresh.ts'
+              - 'backend/src/routes/webhooks.ts'
+              - 'backend/src/routes/__tests__/*-refresh*'
+              - 'backend/src/services/webhooks.ts'
+              - 'backend/src/services/auditService.ts'
+              - 'backend/src/audit/alerting.ts'
+              - 'backend/src/middleware/errorHandler.ts'
+              - 'backend/src/middleware/serviceAuth.ts'
             contracts:
               - 'contracts/**'
             tooling:
@@ -104,10 +120,10 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -216,10 +232,10 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -304,7 +320,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -332,10 +348,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -376,10 +392,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 
@@ -391,6 +407,29 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs['merchant-dashboard-metric'] == 'true' }}
     name: Merchant dashboard metric (Node.js 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install root workspace
+        run: npm ci --ignore-scripts --prefer-offline
+
+      - name: Test the backend module and the edge worker
+        run: make test-merchant-dashboard-metric
+
+  # ── Session refresh (#1754) ───────────────────────────────────────────────
+  session-refresh:
+    needs: changes
+    if: ${{ needs.changes.outputs['session-refresh'] == 'true' }}
+    name: Session refresh (Node.js 22)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -406,5 +445,5 @@ jobs:
       - name: Install root workspace
         run: npm ci --ignore-scripts --prefer-offline
 
-      - name: Test the backend module and the edge worker
-        run: make test-merchant-dashboard-metric
+      - name: Test the edge job, token rotation and webhook fan-out
+        run: make test-session-refresh

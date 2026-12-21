@@ -1,7 +1,8 @@
 // Token rotation service — Issue #512
 // Implements NIST SP 800-63B-compliant refresh token rotation:
 // - Opaque 32-byte refresh tokens, only SHA-256 hashes stored in DB
-// - Token family tracking; reuse of a rotated token revokes the entire family
+// - Token family tracking; reuse of a rotated token, once REUSE_GRACE_MS has passed,
+//   revokes the entire family
 // - Absolute TTL (configurable, default 30 days) + sliding expiration (default 7 days)
 // - Redis blacklist for immediate family revocation
 // - Access tokens are short-lived signed JWTs bound to their refresh family (#1014);
@@ -28,6 +29,9 @@ const DEFAULT_CONFIG: TokenRotationConfig = {
   absoluteTtlMs: 30 * 24 * 60 * 60 * 1000, // 30 days
   slidingTtlMs:   7 * 24 * 60 * 60 * 1000, // 7 days inactivity
 };
+
+/** Two tabs refreshing at once, or a retry after a lost reply, reuse a token this soon. Later reuse is treated as theft. */
+export const REUSE_GRACE_MS = 10_000;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -58,7 +62,8 @@ async function isRevokedFamily(familyId: string): Promise<boolean> {
   return count > 0;
 }
 
-async function revokeFamily(familyId: string, reason: string): Promise<void> {
+/** Returns how many live refresh tokens this call revoked; 0 means the family had already ended or expired. */
+async function revokeFamily(familyId: string, reason: string): Promise<number> {
   const absoluteTtlSec = Math.ceil(DEFAULT_CONFIG.absoluteTtlMs / 1000);
   try {
     const redis = await getSharedRateLimitRedis();
@@ -75,10 +80,18 @@ async function revokeFamily(familyId: string, reason: string): Promise<void> {
   // Access tokens minted from this family must stop working now, not at their expiry.
   await accessTokenRevocationList.revokeFamily(familyId);
 
-  await prisma.refreshToken.updateMany({
-    where: { familyId, revoked: false },
-    data: { revoked: true, revokedAt: new Date(), revokeReason: 'family_revoked' },
-  });
+  // A rotation committing during the update leaves a new live token the update could not see, so look again.
+  const now = new Date();
+  const live = { familyId, revoked: false, absoluteExpiresAt: { gt: now }, slidingExpiresAt: { gt: now } };
+  let revokedCount: number;
+  do {
+    const { count } = await prisma.refreshToken.updateMany({
+      where: live,
+      data: { revoked: true, revokedAt: new Date(), revokeReason: 'family_revoked' },
+    });
+    revokedCount = count;
+  } while (revokedCount === 0 && (await prisma.refreshToken.count({ where: live })) > 0);
+  return revokedCount;
 }
 
 // ---------------------------------------------------------------------------
@@ -136,8 +149,16 @@ export async function issueTokenFamily(
   };
 }
 
+/** The sign-in a refresh token descends from. */
+export interface TokenFamily {
+  familyId: string;
+  userId: string;
+  tenantId: string;
+}
+
 export interface RotateResult {
   ok: true;
+  family: TokenFamily;
   accessToken: string;
   accessTokenExpiresAt: Date;
   refreshToken: string;
@@ -146,7 +167,10 @@ export interface RotateResult {
 
 export interface RotateError {
   ok: false;
-  reason: 'not_found' | 'revoked' | 'expired' | 'family_compromised';
+  /** Keep in step with SessionRefreshRefusal in packages/payment-types, or the edge answers 502 for a new reason. */
+  reason: 'not_found' | 'revoked' | 'expired' | 'already_rotated' | 'family_compromised';
+  /** Set only when this call detected the reuse that ended a live family. */
+  family?: TokenFamily;
 }
 
 /** Rotate a refresh token. Issues a new pair and invalidates the old token. */
@@ -163,16 +187,29 @@ export async function rotateRefreshToken(
     return { ok: false, reason: 'not_found' };
   }
 
+  const family: TokenFamily = {
+    familyId: existing.familyId,
+    userId: existing.userId,
+    tenantId: existing.tenantId,
+  };
+
   if (existing.revoked) {
+    // Signed-out and expired tokens were never exchanged for new ones, so reusing them is not theft.
+    if (existing.revokeReason !== 'rotated') {
+      return { ok: false, reason: existing.revokeReason === 'expired' ? 'expired' : 'revoked' };
+    }
+    if (existing.revokedAt && now.getTime() - existing.revokedAt.getTime() < REUSE_GRACE_MS) {
+      return { ok: false, reason: 'already_rotated' };
+    }
     // A rotated token was reused — this signals token theft. Revoke entire family.
-    await revokeFamily(existing.familyId, 'replay_detected');
+    const revokedCount = await revokeFamily(existing.familyId, 'replay_detected');
     void auditService.logAction({
       userId: existing.userId,
       action: 'token.family_revoked',
       resource: 'refresh_token',
       details: { familyId: existing.familyId, reason: 'replay_detected', tenantId: existing.tenantId },
     });
-    return { ok: false, reason: 'family_compromised' };
+    return { ok: false, reason: 'family_compromised', ...(revokedCount > 0 ? { family } : {}) };
   }
 
   // Check Redis blacklist first (fast path)
@@ -188,12 +225,21 @@ export async function rotateRefreshToken(
     return { ok: false, reason: 'expired' };
   }
 
+  // Sign first: if this throws after the old token is spent, the user is signed out.
+  const access = issueAccessToken(existing.userId, existing.tenantId, existing.familyId);
+
   // Issue new token in same family
   const rawNew = generateRawToken();
   const slidingExpiresAt = new Date(now.getTime() + config.slidingTtlMs);
 
-  const [newToken] = await prisma.$transaction([
-    prisma.refreshToken.create({
+  const newToken = await prisma.$transaction(async (tx) => {
+    // Only the request that flips `revoked` may issue a successor; a concurrent one matches no row.
+    const claimed = await tx.refreshToken.updateMany({
+      where: { id: existing.id, revoked: false },
+      data: { revoked: true, revokedAt: now, revokeReason: 'rotated' },
+    });
+    if (claimed.count === 0) return null;
+    return tx.refreshToken.create({
       data: {
         tokenHash: hashToken(rawNew),
         familyId: existing.familyId,
@@ -203,12 +249,13 @@ export async function rotateRefreshToken(
         slidingExpiresAt,
         lastUsedAt: now,
       },
-    }),
-    prisma.refreshToken.update({
-      where: { id: existing.id },
-      data: { revoked: true, revokedAt: now, revokeReason: 'rotated' },
-    }),
-  ]);
+    });
+  });
+  if (!newToken) {
+    // Someone else changed the token since it was read: another refresh, or the end of the session.
+    const current = await prisma.refreshToken.findUnique({ where: { id: existing.id } });
+    return { ok: false, reason: current?.revokeReason === 'rotated' ? 'already_rotated' : 'revoked' };
+  }
 
   void auditService.logAction({
     userId: existing.userId,
@@ -217,9 +264,9 @@ export async function rotateRefreshToken(
     details: { familyId: existing.familyId, newTokenId: newToken.id, tenantId: existing.tenantId },
   });
 
-  const access = issueAccessToken(existing.userId, existing.tenantId, existing.familyId);
   return {
     ok: true,
+    family,
     accessToken: access.token,
     accessTokenExpiresAt: access.expiresAt,
     refreshToken: rawNew,
