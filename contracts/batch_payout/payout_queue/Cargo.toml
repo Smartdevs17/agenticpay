@@ -1,0 +1,10 @@
+[package]
+name = "payout-queue"
+version = "0.1.0"
+edition = "2021"
+description = "Shared no_std payout queue validation, state machine, and deterministic batch folding for AgenticPay"
+license = "MIT"
+
+[lib]
+name = "payout_queue"
+path = "src/lib.rs"

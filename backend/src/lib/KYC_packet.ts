@@ -100,7 +100,8 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const COUNTRY = /^[A-Z]{2}(-[A-Z0-9]{1,3})?$/;
 const SHA256 = /^[0-9a-f]{64}$/;
-const DOCUMENT_TYPES: readonly KycDocumentType[] = ['passport', 'national_id', 'drivers_license', 'proof_of_address', 'selfie'];
+export const KYC_DOCUMENT_TYPES: readonly KycDocumentType[] = ['passport', 'national_id', 'drivers_license', 'proof_of_address', 'selfie'];
+const DOCUMENT_TYPES = KYC_DOCUMENT_TYPES;
 export const MAX_KYC_DOCUMENTS = 20;
 
 const TRANSITIONS: Record<KycPacketAction, { from: readonly KycPacketStatus[]; to: KycPacketStatus }> = {

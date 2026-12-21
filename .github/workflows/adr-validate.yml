@@ -1,0 +1,42 @@
+# Validates the Architecture Decision Records in docs/adr/ on every change to
+# them (rules and CLI: docs/adr/README.md, behaviour pinned by
+# docs/adr/validate.test.mjs). The corpus check runs first so contributors see
+# violations as inline ::error annotations and a job summary; the validator's
+# own tests then run so a validator regression cannot mask corpus breakage.
+# The validator is dependency-free Node, so no install step is needed.
+name: ADR Validate
+
+on:
+  pull_request:
+    paths:
+      - 'docs/adr/**'
+      - '.github/workflows/adr-validate.yml'
+  push:
+    branches: [main, dev]
+    paths:
+      - 'docs/adr/**'
+      - '.github/workflows/adr-validate.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate ADR corpus
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Validate the ADR corpus
+        run: node docs/adr/validate.mjs
+
+      - name: Test the validator
+        run: node --test docs/adr/validate.test.mjs

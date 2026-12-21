@@ -5,7 +5,7 @@
  */
 
 export interface WorkerJobDefinition {
-  id: 'backend-warmup' | 'soroban-rpc-warmup' | 'direct-debit-mandate-audit' | 'fx-conversion-delivery';
+  id: 'backend-warmup' | 'soroban-rpc-warmup' | 'direct-debit-mandate-audit' | 'fx-conversion-delivery' | 'session-event-retry';
   cron: '*/5 * * * *';
   enabled: boolean;
 }
@@ -17,4 +17,6 @@ export const WORKER_JOB_MANIFEST: readonly WorkerJobDefinition[] = [
   { id: 'direct-debit-mandate-audit', cron: '*/5 * * * *', enabled: true },
   // Delivers pending FX conversions idempotently (#1762).
   { id: 'fx-conversion-delivery', cron: '*/5 * * * *', enabled: true },
+  // Sends session webhooks a refresh could not deliver (#1754).
+  { id: 'session-event-retry', cron: '*/5 * * * *', enabled: true },
 ];

@@ -106,4 +106,99 @@ describe('KYC packet webhook', () => {
     const unknown = delivery('kyc.packet.unknown', {});
     expect((await webhook.handle(unknown.payload, unknown.signature)).status).toBe(400);
   });
+
+  it('assembles a packet over resumable progress events and resumes after an out-of-order delivery', async () => {
+    const { webhook, events } = receiver();
+    const started = delivery('kyc.packet.started', {
+      packetId: 'pkt_progress',
+      customerId: 'cust_9',
+      provider: 'idv_provider',
+      jurisdiction: 'FR',
+      requiredDocuments: ['passport', 'selfie'],
+    });
+    expect(await webhook.handle(started.payload, started.signature)).toMatchObject({
+      status: 200,
+      body: { data: { packetId: 'pkt_progress', nextSequence: 1, missing: ['passport', 'selfie'] } },
+    });
+
+    // Step 2 arrives before step 1: refused with the sequence to resume from, and not cached.
+    const step2 = delivery('kyc.packet.document_recorded', {
+      packetId: 'pkt_progress',
+      provider: 'idv_provider',
+      sequence: 2,
+      type: 'selfie',
+      sha256: 'd'.repeat(64),
+    }, { id: 'evt_step_2' });
+    expect(await webhook.handle(step2.payload, step2.signature)).toMatchObject({
+      status: 409,
+      body: { error: { code: 'OUT_OF_ORDER', nextSequence: 1 } },
+    });
+
+    const step1 = delivery('kyc.packet.document_recorded', {
+      packetId: 'pkt_progress',
+      provider: 'idv_provider',
+      sequence: 1,
+      type: 'passport',
+      sha256: SHA,
+    });
+    expect(await webhook.handle(step1.payload, step1.signature)).toMatchObject({ status: 200, body: { data: { nextSequence: 2 } } });
+
+    // The provider redelivers the same step 2 event; it now applies.
+    const redelivered = await webhook.handle(step2.payload, step2.signature);
+    expect(redelivered).toMatchObject({ status: 200, body: { data: { ready: true, missing: [] } } });
+    expect(redelivered.duplicate).toBeUndefined();
+    expect(await webhook.progressCheckpoint('pkt_progress')).toMatchObject({ nextSequence: 3, ready: true });
+
+    const completed = delivery('kyc.packet.completed', { packetId: 'pkt_progress', provider: 'idv_provider' });
+    expect(await webhook.handle(completed.payload, completed.signature)).toMatchObject({
+      status: 200,
+      body: { data: { status: 'submitted', packetStatus: 'received' } },
+    });
+    expect(events.snapshot()).toMatchObject({ 'kyc_packet.progress_completed': 1 });
+  });
+
+  it('maps progress refusals to HTTP codes and still blocks raw identity fields', async () => {
+    const { webhook } = receiver();
+    const missing = delivery('kyc.packet.completed', { packetId: 'pkt_none', provider: 'idv_provider' });
+    expect(await webhook.handle(missing.payload, missing.signature)).toMatchObject({
+      status: 404,
+      body: { error: { code: 'PROGRESS_NOT_FOUND' } },
+    });
+
+    const started = delivery('kyc.packet.started', {
+      packetId: 'pkt_incomplete',
+      customerId: 'cust_9',
+      provider: 'idv_provider',
+      jurisdiction: 'FR',
+      requiredDocuments: ['passport'],
+    });
+    await webhook.handle(started.payload, started.signature);
+    const early = delivery('kyc.packet.completed', { packetId: 'pkt_incomplete', provider: 'idv_provider' });
+    expect(await webhook.handle(early.payload, early.signature)).toMatchObject({
+      status: 409,
+      body: { error: { code: 'INCOMPLETE', missing: ['passport'] } },
+    });
+
+    const foreign = delivery('kyc.packet.document_recorded', {
+      packetId: 'pkt_incomplete',
+      provider: 'someone_else',
+      sequence: 1,
+      type: 'passport',
+      sha256: SHA,
+    });
+    expect((await webhook.handle(foreign.payload, foreign.signature)).status).toBe(422);
+
+    const leaking = delivery('kyc.packet.document_recorded', {
+      packetId: 'pkt_incomplete',
+      provider: 'idv_provider',
+      sequence: 1,
+      type: 'passport',
+      sha256: SHA,
+      passport_number: 'X1234567',
+    });
+    expect(await webhook.handle(leaking.payload, leaking.signature)).toMatchObject({
+      status: 422,
+      body: { error: { code: 'SENSITIVE_FIELD_REJECTED' } },
+    });
+  });
 });

@@ -7,7 +7,7 @@
 
 import { Router } from 'express';
 import { asyncHandler } from '../middleware/errorHandler.js';
-import { AppError } from '../middleware/errorHandler.js';
+import { AppError, ConflictError } from '../middleware/errorHandler.js';
 import {
   issueTokenFamily,
   rotateRefreshToken,
@@ -17,7 +17,12 @@ import {
 } from '../auth/token-rotation.js';
 import { getSharedRateLimitRedis } from '../config/rate-limit-redis.js';
 import { getJwtService, looksLikeJwt } from '../auth/jwt.js';
+import { requireServiceToken } from '../middleware/serviceAuth.js';
+import metrics from '../observability/datadog.js';
 
+// Only /refresh is mounted (#1754). /login and /revoke-all accept a bare x-user-id
+// header as identity, so tokenRefreshRouter must stay unmounted until they don't.
+export const sessionRefreshRouter = Router();
 export const tokenRefreshRouter = Router();
 
 // Rate limit: 5 refresh requests per minute per user
@@ -100,7 +105,9 @@ tokenRefreshRouter.post('/login', asyncHandler(async (req, res) => {
 }));
 
 // POST /api/v1/auth/refresh — rotate refresh token
-tokenRefreshRouter.post('/refresh', asyncHandler(async (req, res) => {
+// Meant for the edge job, which sends the webhooks: a direct call refreshes without them.
+// Direct calls are refused only when SERVICE_AUTH_MODE is `enforce`.
+sessionRefreshRouter.post('/refresh', requireServiceToken('edge:proxy'), asyncHandler(async (req, res) => {
   const { refreshToken } = req.body as { refreshToken?: string };
   if (!refreshToken || typeof refreshToken !== 'string') {
     throw new AppError(400, 'refreshToken is required', 'MISSING_REFRESH_TOKEN');
@@ -115,16 +122,21 @@ tokenRefreshRouter.post('/refresh', asyncHandler(async (req, res) => {
   }
 
   const result = await rotateRefreshToken(refreshToken);
+  metrics.increment('session_refresh.rotations', 1, { outcome: result.ok ? 'refreshed' : result.reason });
 
   if (!result.ok) {
     const messages: Record<string, string> = {
       not_found: 'Refresh token not found',
       revoked: 'Refresh token has been revoked',
       expired: 'Refresh token has expired',
+      already_rotated: 'Refresh token was already used by another request',
       family_compromised: 'Session compromised: refresh token reuse detected. All sessions revoked.',
     };
-    const status = result.reason === 'family_compromised' ? 401 : 401;
-    throw new AppError(status, messages[result.reason] ?? 'Invalid refresh token', `TOKEN_${result.reason.toUpperCase()}`);
+    const message = messages[result.reason] ?? 'Invalid refresh token';
+    // The edge job reads both and forwards only the reason to the client.
+    const details = { reason: result.reason, ...(result.family ? { family: result.family } : {}) };
+    if (result.reason === 'already_rotated') throw new ConflictError(message, details);
+    throw new AppError(401, message, `TOKEN_${result.reason.toUpperCase()}`, details);
   }
 
   res.json({
@@ -132,6 +144,7 @@ tokenRefreshRouter.post('/refresh', asyncHandler(async (req, res) => {
     accessTokenExpiresAt: result.accessTokenExpiresAt,
     refreshToken: result.refreshToken,
     refreshTokenExpiresAt: result.refreshTokenExpiresAt,
+    family: result.family,
   });
 }));
 
