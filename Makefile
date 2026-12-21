@@ -280,6 +280,18 @@ test-merchant-dashboard-metric: ## Test the merchant dashboard metric actions: b
 		$(CURDIR)/workers/src/index.test.ts \
 		$(CURDIR)/workers/src/responseHeaders.test.ts
 
+.PHONY: test-session-refresh
+test-session-refresh: ## Test session refresh: shared contract, edge job, token rotation and webhook fan-out
+	$(NPM) --prefix backend run test -- \
+		src/routes/__tests__/session-refresh.edge.test.ts \
+		src/routes/__tests__/token-refresh.test.ts \
+		src/services/__tests__/auditService.test.ts \
+		src/audit/__tests__/alerting.test.ts
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/packages/payment-types/session_refresh.test.ts \
+		$(CURDIR)/workers/src/jobs/session_refresh/index.test.ts \
+		$(CURDIR)/workers/src/index.test.ts
+
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down
 	$(call require,$(DOCKER),install Docker Desktop or Docker Engine)
