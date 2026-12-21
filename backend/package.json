@@ -70,7 +70,7 @@
     "seed": "tsx migrations/seed.ts"
   },
   "devDependencies": {
-    "@eslint/js": "^9.0.0",
+    "@eslint/js": "^10.0.1",
     "@types/circomlibjs": "^0.1.6",
     "@types/compression": "^1.7.5",
     "@types/cors": "^2.8.17",
