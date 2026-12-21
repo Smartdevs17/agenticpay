@@ -1,0 +1,22 @@
+# Payout queue admission cases shared by the Rust crate (src/lib.rs) and the
+# backend webhook (backend/src/webhooks/payout_queue.ts). Both must produce
+# exactly the expected codes, in this order. Edit here, then run both suites.
+#
+# name | now | id | batch_id | recipient_id | created_at | scheduled_for | amount | expected
+# <empty> is "", <blank> is three spaces. Times are unix seconds.
+valid                 | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1800003600 | 1000 | ok
+due_now               | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1800000000 | 1    | ok
+age_at_limit          | 1800000000 | p-1     | b-1     | r-1     | 1799913600 | 1800003600 | 1000 | ok
+age_over_limit        | 1800000000 | p-1     | b-1     | r-1     | 1799913599 | 1800003600 | 1000 | too_old
+skew_allows_past      | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1799999700 | 1000 | ok
+past_beyond_skew      | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1799999699 | 1000 | scheduled_in_past
+future_at_limit       | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1800604800 | 1000 | ok
+future_over_limit     | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1800604801 | 1000 | scheduled_too_far
+created_in_skew       | 1800000000 | p-1     | b-1     | r-1     | 1800000300 | 1800003600 | 1000 | ok
+created_in_future     | 1800000000 | p-1     | b-1     | r-1     | 1800000301 | 1800003600 | 1000 | created_in_future
+zero_amount           | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1800003600 | 0    | invalid_amount
+negative_amount       | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1800003600 | -100 | invalid_amount
+huge_amount           | 1800000000 | p-1     | b-1     | r-1     | 1799999940 | 1800003600 | 170141183460469231731687303715884105727 | ok
+blank_ids             | 1800000000 | <blank> | <empty> | <blank> | 1799999940 | 1800003600 | 1000 | invalid_id,invalid_batch_id,invalid_recipient
+everything_wrong      | 1800000000 | <empty> | <empty> | <empty> | 1700000000 | 1700000000 | 0    | invalid_id,invalid_batch_id,invalid_recipient,invalid_amount,too_old,scheduled_in_past
+epoch_created         | 1800000000 | p-1     | b-1     | r-1     | 0          | 1800003600 | 1000 | too_old

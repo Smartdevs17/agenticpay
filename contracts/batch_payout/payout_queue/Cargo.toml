@@ -1,4 +1,16 @@
 [package]
+name = "agenticpay-payout-queue"
+version = "0.1.0"
+edition = "2021"
+description = "Payout queue admission and ordering rules shared by contracts and the backend (no_std, no dependencies)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# Standalone: not a member of the contracts crate, so the contracts build and
+# its Cargo.lock are unaffected.
+[workspace]
 name = "payout-queue"
 version = "0.1.0"
 edition = "2021"
