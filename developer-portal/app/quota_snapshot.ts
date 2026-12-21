@@ -38,6 +38,10 @@ export const quotaSnapshotSchema = z.object({
   version: z.literal(QUOTA_SNAPSHOT_VERSION),
   generatedAt: isoTime,
   providers: z.array(providerQuota),
+  degraded: z.literal(true).optional(),
+  unavailableProviders: z.array(z.string().min(1).max(64)).optional(),
+}).refine((snapshot) => snapshot.degraded === true || snapshot.unavailableProviders === undefined, {
+  message: 'unavailableProviders requires degraded to be true',
 });
 
 export type QuotaSnapshot = z.infer<typeof quotaSnapshotSchema>;
@@ -47,7 +51,7 @@ export type QuotaStatus = ProviderQuota['status'];
 export type QuotaSnapshotErrorCode = 'INVALID_RESPONSE' | 'UNSUPPORTED_VERSION' | 'UPSTREAM_ERROR' | 'NETWORK_ERROR';
 
 export type QuotaSnapshotResult =
-  | { ok: true; data: QuotaSnapshot }
+  | { ok: true; data: QuotaSnapshot; stale?: true }
   | { ok: false; error: QuotaSnapshotErrorCode; message: string };
 
 /** Parses untrusted JSON into a snapshot. Never throws. */
@@ -81,10 +85,16 @@ export interface FetchQuotaSnapshotOptions {
   serviceToken?: string;
   fetch?: typeof fetch;
   signal?: AbortSignal;
+  /** Last known good data to use only when the snapshot service is unavailable. */
+  fallbackSnapshot?: QuotaSnapshot;
 }
 
 /** Fetches and parses the snapshot. Network and upstream failures are values, not throws. */
 export async function fetchQuotaSnapshot(options: FetchQuotaSnapshotOptions): Promise<QuotaSnapshotResult> {
+  const fallback = (failure: QuotaSnapshotResult): QuotaSnapshotResult =>
+    options.fallbackSnapshot && !options.signal?.aborted
+      ? { ok: true, data: options.fallbackSnapshot, stale: true }
+      : failure;
   const doFetch = options.fetch ?? fetch;
   const url = new URL(QUOTA_SNAPSHOT_PATH, options.baseUrl).toString();
   let response: Response;
@@ -98,18 +108,24 @@ export async function fetchQuotaSnapshot(options: FetchQuotaSnapshotOptions): Pr
       signal: options.signal,
     });
   } catch {
-    return { ok: false, error: 'NETWORK_ERROR', message: 'quota snapshot could not be reached' };
+    return fallback({ ok: false, error: 'NETWORK_ERROR', message: 'quota snapshot could not be reached' });
   }
   if (!response.ok) {
-    return { ok: false, error: 'UPSTREAM_ERROR', message: `quota snapshot request failed with ${response.status}` };
+    const failure: QuotaSnapshotResult = {
+      ok: false,
+      error: 'UPSTREAM_ERROR',
+      message: `quota snapshot request failed with ${response.status}`,
+    };
+    return response.status >= 500 ? fallback(failure) : failure;
   }
   let json: unknown;
   try {
     json = await response.json();
   } catch {
-    return { ok: false, error: 'INVALID_RESPONSE', message: 'quota snapshot is not JSON' };
+    return fallback({ ok: false, error: 'INVALID_RESPONSE', message: 'quota snapshot is not JSON' });
   }
-  return parseQuotaSnapshot(json);
+  const parsed = parseQuotaSnapshot(json);
+  return !parsed.ok && parsed.error === 'INVALID_RESPONSE' ? fallback(parsed) : parsed;
 }
 
 export interface QuotaRow {

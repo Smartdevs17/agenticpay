@@ -2,8 +2,11 @@ import { Router, type Request, type RequestHandler, type Response } from 'expres
 import { createModuleLogger } from '../../middleware/logger.js';
 import { requireServiceToken } from '../../middleware/serviceAuth.js';
 import { quotaService } from '../../services/quota.js';
-import { QuotaSnapshotSchema } from './schema.js';
-import { buildQuotaSnapshot, type QuotaSnapshotSource } from './snapshot.js';
+import {
+  QuotaSnapshotSchema,
+  buildQuotaSnapshot,
+  type QuotaSnapshotSource,
+} from '../../lib/quota_snapshot/index.js';
 
 /**
  * GET /api/v1/quota/snapshot (#1792)
@@ -46,6 +49,9 @@ export function createQuotaSnapshotRouter(options: QuotaSnapshotRouterOptions = 
     }
     const exhausted = parsed.data.providers.filter((p) => p.status === 'exhausted').map((p) => p.providerId);
     if (exhausted.length > 0) log.warn({ exhausted }, 'provider quota exhausted');
+    if (parsed.data.degraded) {
+      log.warn({ unavailableProviders: parsed.data.unavailableProviders }, 'quota snapshot is partially available');
+    }
     return res.json(parsed.data);
   });
 

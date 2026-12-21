@@ -25,6 +25,18 @@ describe('parseQuotaSnapshot (#1792)', () => {
     expect(result.ok && result.data.providers[0]).not.toHaveProperty('tier');
   });
 
+  it('preserves backend partial-availability metadata', () => {
+    const result = parseQuotaSnapshot({ ...fixture, degraded: true, unavailableProviders: ['stellar'] });
+    expect(result).toMatchObject({
+      ok: true,
+      data: { degraded: true, unavailableProviders: ['stellar'] },
+    });
+    expect(parseQuotaSnapshot({ ...fixture, unavailableProviders: ['stellar'] })).toMatchObject({
+      ok: false,
+      error: 'INVALID_RESPONSE',
+    });
+  });
+
   it('refuses other versions explicitly', () => {
     expect(parseQuotaSnapshot({ ...fixture, version: 2 })).toEqual({
       ok: false,
@@ -69,6 +81,42 @@ describe('fetchQuotaSnapshot', () => {
     });
     const notJson = vi.fn(async () => new Response('<html>', { status: 200 }));
     expect(await fetchQuotaSnapshot({ baseUrl: 'https://x.test', fetch: notJson })).toMatchObject({ error: 'INVALID_RESPONSE' });
+  });
+
+  it('uses an explicit last-known-good snapshot on transient failures and marks it stale', async () => {
+    const prior = snapshot();
+    const unavailable = vi.fn(async () => new Response('unavailable', { status: 503 }));
+
+    expect(await fetchQuotaSnapshot({ baseUrl: 'https://x.test', fetch: unavailable, fallbackSnapshot: prior })).toEqual({
+      ok: true,
+      data: prior,
+      stale: true,
+    });
+    expect(await fetchQuotaSnapshot({ baseUrl: 'https://x.test', fetch: unavailable })).toMatchObject({
+      ok: false,
+      error: 'UPSTREAM_ERROR',
+    });
+  });
+
+  it('does not hide client errors or caller cancellation behind stale data', async () => {
+    const prior = snapshot();
+    const unauthorized = vi.fn(async () => new Response('unauthorized', { status: 401 }));
+    const controller = new AbortController();
+    controller.abort();
+    const cancelled = vi.fn(async () => {
+      throw new TypeError('aborted');
+    });
+
+    expect(await fetchQuotaSnapshot({ baseUrl: 'https://x.test', fetch: unauthorized, fallbackSnapshot: prior })).toMatchObject({
+      ok: false,
+      error: 'UPSTREAM_ERROR',
+    });
+    expect(await fetchQuotaSnapshot({
+      baseUrl: 'https://x.test',
+      fetch: cancelled,
+      signal: controller.signal,
+      fallbackSnapshot: prior,
+    })).toMatchObject({ ok: false, error: 'NETWORK_ERROR' });
   });
 });
 

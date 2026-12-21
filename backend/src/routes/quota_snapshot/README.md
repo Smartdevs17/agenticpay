@@ -1,6 +1,6 @@
 # Quota snapshot
 
-`GET /api/v1/quota/snapshot` (#1792) returns every provider's hourly, daily and burst quota as one versioned document. It requires a service token (`x-service-token`) with scope `internal:quota-read`, and responses are sent with `Cache-Control: no-store`.
+`GET /api/v1/quota/snapshot` (#1792) returns provider hourly, daily and burst quotas as one versioned document. If an individual provider cannot be read, it reports a partial snapshot rather than failing the whole request. It requires a service token (`x-service-token`) with scope `internal:quota-read`, and responses are sent with `Cache-Control: no-store`.
 
 ## Document (version 1)
 
@@ -30,16 +30,19 @@
 ## The typed boundary
 
 - **Outgoing:** the route validates each snapshot against `QuotaSnapshotSchema` (`schema.ts`) before sending it. If a document breaks the contract, the route answers `500` and logs the schema issues instead of sending it. Exhausted providers are logged as warnings.
-- **Incoming:** `developer-portal/app/quota_snapshot.ts` parses the response into a typed `QuotaSnapshot` and returns failures as values (`INVALID_RESPONSE`, `UNSUPPORTED_VERSION`, `UPSTREAM_ERROR`, `NETWORK_ERROR`). It drops unknown fields, so additive changes within version 1 don't break it. `toQuotaRows` orders providers by urgency for display.
+- **Partial availability:** if an individual provider cannot be read, the backend returns the available providers with `degraded: true` and a sorted `unavailableProviders` list. The route logs this condition. Failure to enumerate providers or an invalid snapshot still produces a logged `500`.
+- **Incoming:** `developer-portal/app/quota_snapshot.ts` parses the response into a typed `QuotaSnapshot` and returns failures as values (`INVALID_RESPONSE`, `UNSUPPORTED_VERSION`, `UPSTREAM_ERROR`, `NETWORK_ERROR`). Callers can supply an explicit `fallbackSnapshot`; network errors, malformed responses, and upstream 5xx errors then return that snapshot with `stale: true`. Client errors, unsupported versions, and aborted requests remain failures. It drops unknown fields, so additive changes within version 1 don't break it. `toQuotaRows` orders providers by urgency for display.
 - Both test suites parse `quota_snapshot.v1.json`, so a change on one side that the other can't read fails a test.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `schema.ts` | zod schema and types for version 1 |
-| `snapshot.ts` | `buildQuotaSnapshot(source, now)`, a pure function over any `QuotaSnapshotSource` (`QuotaService` is one) |
+| `backend/src/lib/quota_snapshot/schema.ts` | zod schema and types for version 1 |
+| `backend/src/lib/quota_snapshot/snapshot.ts` | `buildQuotaSnapshot(source, now)`, a pure function over any `QuotaSnapshotSource` (`QuotaService` is one) |
 | `router.ts` | `createQuotaSnapshotRouter({ source?, now?, auth? })` |
+
+The route-level `schema.ts` and `snapshot.ts` re-export the shared library for compatibility.
 
 ## Tests
 
