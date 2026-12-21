@@ -21,6 +21,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Chargeback management](CHARGEBACK_MANAGEMENT.md)
 - [Instant transfers](INSTANT_TRANSFERS.md)
 - [Marketplace escrow](MARKETPLACE_ESCROW.md)
+- [Escrow state machine with explicit transition guards](../contracts/escrow/README.md)
 - [Merchant dashboard metrics: typed actions and runbook](../backend/src/merchant_dashboard_metric/README.md)
 - [Merchant risk tiering](MERCHANT_RISK_TIERING.md)
 - [Nano (XNO) settle rail](NANO_SETTLE_RAIL.md)
