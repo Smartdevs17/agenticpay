@@ -267,6 +267,15 @@ async function handleFxConversionDelivery(env: Env): Promise<void> {
   }
 }
 
+async function handleSessionEventRetry(env: Env): Promise<void> {
+  try {
+    const { retrySessionEvents } = await import('./jobs/session_refresh/index');
+    await retrySessionEvents(env);
+  } catch (err) {
+    console.error('[session-refresh] webhook retry run failed:', err);
+  }
+}
+
 async function handleSorobanRpcWarmup(env: Env): Promise<void> {
   const rpcUrl = env.SOROBAN_RPC_URL?.trim();
   if (!rpcUrl) return;
@@ -285,6 +294,7 @@ async function handleScheduled(env: Env): Promise<void> {
     'soroban-rpc-warmup': handleSorobanRpcWarmup,
     'direct-debit-mandate-audit': handleDirectDebitMandateAudit,
     'fx-conversion-delivery': handleFxConversionDelivery,
+    'session-event-retry': handleSessionEventRetry,
   } as const;
   await Promise.all(
     WORKER_JOB_MANIFEST
@@ -295,7 +305,7 @@ async function handleScheduled(env: Env): Promise<void> {
 
 // ── Main request handler ──────────────────────────────────────────────────────
 
-async function handleRequest(request: Request, env: Env): Promise<Response> {
+async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
@@ -411,6 +421,16 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     return runWebhookDeliveryJob(request, env);
   }
 
+  // ── Session refresh job (#1754) ────────────────────────────────────────────
+  // Runs before the auth guard: clients refresh because their access token has
+  // expired. The refresh token in the body is the credential. Matches every
+  // path the backend serves it on: Express ignores case and a trailing slash,
+  // and /api without a version means v1.
+  if (/^\/api(\/v1)?\/auth\/refresh\/?$/i.test(path)) {
+    const { runSessionRefreshJob } = await import('./jobs/session_refresh/index');
+    return runSessionRefreshJob(request, env, ctx ? { waitUntil: (work) => ctx.waitUntil(work) } : {});
+  }
+
   // ── Auth guard for non-public paths ────────────────────────────────────────
   const isPublicPath = PUBLIC_PATHS.some(
     (p) => path === p || path.startsWith(p + '/')
@@ -512,9 +532,9 @@ export default {
   /**
    * Handles incoming HTTP requests.
    */
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     try {
-      return await handleRequest(request, env);
+      return await handleRequest(request, env, ctx);
     } catch (error) {
       return createEdgeErrorResponse({
         code: 'ERR_INTERNAL',
