@@ -85,6 +85,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Worker service tokens and mutual TLS](security/service-tokens.md)
 - [Verification quotas](security/verification-quotas.md)
 - [SMS fallback with a single clock abstraction](../ml-service/app/SMS_fallback/README.md)
+- [Merchant onboarding for high-volume tenants](../backend/src/routes/merchant_onboarding/README.md)
 - [Request and data hardening](security/request-hardening.md)
 - [AML transaction monitoring](AML_TRANSACTION_MONITORING.md)
 - [Sanctions screening](SANCTIONS_SCREENING.md)
