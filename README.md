@@ -421,6 +421,18 @@ Content-Type: application/json
 GET /api/v1/stellar/transaction/:transactionHash
 ```
 
+### Loyalty-Credit Webhooks
+
+`POST /api/v1/loyalty-credit/webhooks` accepts signed provider events for
+loyalty point credits, redemptions, reversals, expirations, and balance
+adjustments. Configure comma-separated secrets in
+`LOYALTY_CREDIT_WEBHOOK_SECRETS` (at least 32 characters each).
+
+The request signature is in `x-loyalty-credit-signature` using
+`t=<unix_seconds>,v1=<HMAC-SHA256(secret, "<timestamp>.<raw_body>")>`.
+Event payloads use `{ "id": "event-id", "type": "loyalty.earned", "data": { "accountId": "...", "transactionId": "...", "points": "100" } }`.
+Retries with the same event id return the original result.
+
 ---
 
 ## Troubleshooting
