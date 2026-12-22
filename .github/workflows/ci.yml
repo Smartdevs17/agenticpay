@@ -44,6 +44,7 @@ jobs:
       developer-portal: ${{ steps.filter.outputs['developer-portal'] }}
       merchant-dashboard-metric: ${{ steps.filter.outputs['merchant-dashboard-metric'] }}
       session-refresh: ${{ steps.filter.outputs['session-refresh'] }}
+      merchant-onboarding-routing: ${{ steps.filter.outputs['merchant-onboarding-routing'] }}
       contracts: ${{ steps.filter.outputs.contracts }}
       tooling:   ${{ steps.filter.outputs.tooling }}
     steps:
@@ -77,6 +78,9 @@ jobs:
               - 'backend/src/audit/alerting.ts'
               - 'backend/src/middleware/errorHandler.ts'
               - 'backend/src/middleware/serviceAuth.ts'
+            merchant-onboarding-routing:
+              - 'contracts/receipt_chain/merchant_onboarding/**'
+              - 'backend/src/lib/merchant_onboarding*'
             contracts:
               - 'contracts/**'
             tooling:
@@ -447,3 +451,22 @@ jobs:
 
       - name: Test the edge job, token rotation and webhook fan-out
         run: make test-session-refresh
+  # ── Merchant onboarding jurisdictional routing (#1743) ───────────────────
+  merchant-onboarding-routing:
+    needs: changes
+    if: ${{ needs.changes.outputs['merchant-onboarding-routing'] == 'true' }}
+    name: Merchant onboarding routing (Node.js 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root workspace
+        run: npm ci --ignore-scripts --prefer-offline
+      - name: Test the signed routing contract and the backend launch service
+        run: make test-merchant-onboarding-routing
