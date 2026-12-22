@@ -41,6 +41,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Shared discount coupon core and webhook receiver](../backend/src/lib/discount_coupon/README.md)
 - [Memo attachment normalisation and review queue](../workers/src/handlers/memo_attachment/README.md)
 - [Tax jurisdiction mapping: secret rotation runbook](../contracts/receipt_chain/tax_jurisdiction_mapping/RUNBOOK.md)
+- [Merchant onboarding jurisdictional routing: signed tables and rotation runbook](../contracts/receipt_chain/merchant_onboarding/RUNBOOK.md)
 - [Tax jurisdiction normalization for payment events](TAX_JURISDICTION_MAPPING.md)
 - [Tax jurisdiction mapping plans with idempotent delivery](../packages/plan-dsl/tax_jurisdiction_mapping/README.md)
 - [FX conversion with idempotent delivery](FX_CONVERSION.md)
