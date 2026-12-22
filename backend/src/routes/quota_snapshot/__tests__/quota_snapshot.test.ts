@@ -72,6 +72,21 @@ describe('quota snapshot (#1792)', () => {
     expect(QuotaSnapshotSchema.safeParse(snapshot).success).toBe(true);
   });
 
+  it('keeps available providers when an individual provider cannot be read', () => {
+    const partialSource: QuotaSnapshotSource = {
+      ...fixtureSource,
+      getUsage: (providerId) => {
+        if (providerId === 'stellar') throw new Error('provider unavailable');
+        return fixtureSource.getUsage(providerId);
+      },
+    };
+    const snapshot = buildQuotaSnapshot(partialSource, NOW);
+
+    expect(snapshot.providers.map((p) => p.providerId)).toEqual(['solana', 'stripe']);
+    expect(snapshot).toMatchObject({ degraded: true, unavailableProviders: ['stellar'] });
+    expect(QuotaSnapshotSchema.safeParse(snapshot).success).toBe(true);
+  });
+
   it('refuses documents that break the contract', () => {
     const broken = [
       { ...fixture, version: 2 },
@@ -105,15 +120,28 @@ describe('GET /api/v1/quota/snapshot', () => {
     expect(await res.json()).toEqual(fixture);
   });
 
-  it('answers 500 rather than sending a document that fails its schema', async () => {
+  it('omits provider data that fails the schema and reports degradation', async () => {
     const bad = source({ BAD: { config: { maxRequestsPerHour: 10, maxRequestsPerDay: 10, burstLimit: 1 }, usage: {} } });
     const res = await get(bad);
-    expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'quota snapshot unavailable' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ providers: [], degraded: true, unavailableProviders: ['BAD'] });
   });
 
   it('answers 500 when the source throws', async () => {
     const res = await get({ ...fixtureSource, listProviders: () => { throw new Error('boom'); } });
     expect(res.status).toBe(500);
+  });
+
+  it('serves a validated partial snapshot when one provider is unavailable', async () => {
+    const partialSource: QuotaSnapshotSource = {
+      ...fixtureSource,
+      getQuotaConfig: (providerId) => {
+        if (providerId === 'stellar') throw new Error('provider unavailable');
+        return fixtureSource.getQuotaConfig(providerId);
+      },
+    };
+    const res = await get(partialSource);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ degraded: true, unavailableProviders: ['stellar'] });
   });
 });
