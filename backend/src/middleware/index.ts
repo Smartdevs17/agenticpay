@@ -19,3 +19,9 @@ export { validate } from './validate.js';
 export { versionMiddleware } from './versioning.js';
 export { verifyWebhook, webhookVerifiers, rawBodyCapture, type WebhookVerificationConfig } from './webhookVerification.js';
 export { composeMiddleware, type MiddlewareFunction, type MiddlewareChain } from './compose.js';
+export {
+  captureLoyaltyCreditRawBody,
+  loyaltyCreditWebhookMiddleware,
+  createLoyaltyCreditRouter,
+  type LoyaltyCreditRouterOptions,
+} from './loyalty_credit.js';

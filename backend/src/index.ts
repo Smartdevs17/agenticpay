@@ -32,6 +32,7 @@ import { apiVersionsRouter } from './routes/api-versions.js';
 import { webhookHandlersRouter } from './routes/webhookHandlers.js';
 import { webhookJsonParser } from './middleware/webhookVerification.js';
 import { createDirectDebitMandateRouter } from './webhooks/direct_debit_mandate/router.js';
+import { createLoyaltyCreditRouter } from './middleware/loyalty_credit.js';
 import { createPayoutQueueWebhookRouter } from './webhooks/payout_queue.js';
 import { createQuotaSnapshotRouter } from './routes/quota_snapshot/index.js';
 import { serviceAuthentication } from './middleware/serviceAuth.js';
@@ -271,6 +272,10 @@ app.use('/api/v1/integrations/woocommerce/webhooks', webhookJsonParser);
 // Direct debit mandate webhooks are signed over the raw body (#1835); the router
 // brings its own parsers, so it is mounted before the global JSON parser too.
 app.use('/api/v1/direct-debit', createDirectDebitMandateRouter().router);
+
+// Loyalty-credit provider events are signed over the raw JSON body (#1737).
+// The router owns its parser so the global parser cannot consume it first.
+app.use('/api/v1/loyalty-credit', createLoyaltyCreditRouter({ path: '/webhooks' }).router);
 
 // KYC document uploads carry base64 file contents (up to 10 MB decoded) (#921)
 app.use('/api/v1/kyc', express.json({ limit: '15mb' }));
