@@ -12,11 +12,17 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Contributing](../CONTRIBUTING.md)
 - [Code owners and review rules](CODEOWNERS.md)
 
+## Architecture decisions
+
+- [Architecture decision records (ADRs)](adr/README.md) — how decisions are proposed, recorded and superseded, and the rules `make adr-validate` enforces in CI
+
 ## Payments and billing
 
 - [Chargeback management](CHARGEBACK_MANAGEMENT.md)
 - [Instant transfers](INSTANT_TRANSFERS.md)
 - [Marketplace escrow](MARKETPLACE_ESCROW.md)
+- [Escrow state machine with explicit transition guards](../contracts/escrow/README.md)
+- [Merchant dashboard metrics: typed actions and runbook](../backend/src/merchant_dashboard_metric/README.md)
 - [Merchant risk tiering](MERCHANT_RISK_TIERING.md)
 - [Nano (XNO) settle rail](NANO_SETTLE_RAIL.md)
 - [Payment links](PAYMENT_LINKS.md)
@@ -40,6 +46,10 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [FX conversion with idempotent delivery](FX_CONVERSION.md)
 - [Discount coupons and webhook fan-out](DISCOUNT_COUPON.md)
 - [PCI vault entry](PCI_VAULT_ENTRY.md)
+- [Payout destination with per-region routing](../packages/payment-types/payout_destination/README.md)
+- [Fiat on-ramp with per-tenant policy](../developer-portal/app/fiat_on_ramp/README.md)
+- [Agent invocation with operator override](../packages/agent-sdk/agent_invocation/README.md)
+- [Rate-limit window with partial-failure semantics](../packages/agent-sdk/rate_limit_window/README.md)
 - [Mobile transaction search index with signed audit trail](../mobile/src/features/transaction_search_index/README.md)
 - [Payout approvals](PAYOUT_APPROVALS.md)
 - [Payout idempotency](PAYOUT_IDEMPOTENCY.md)
@@ -67,12 +77,19 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [Provider credentials encryption](security/provider-credentials-encryption.md)
 - [KYC document encryption at rest](security/kyc-document-encryption.md)
 - [KYC packet webhook, persistence boundary and resumable progress](../backend/src/webhooks/KYC_packet/README.md)
+- [Resumable org policy snapshots across backend and ML service](../ml-service/app/org_policy_snapshot/README.md)
 - [API key rotation server actions](../backend/src/events/API_key_rotation/README.md)
 - [Webhook replay receipts](security/webhook-replay-receipts.md)
+- [Session refresh with webhook fan-out](../workers/src/jobs/session_refresh/README.md)
+- [Deterministic backoff policy and replay](../packages/payment-types/backoff_policy/README.md)
+- [In-app alerts with graceful degradation](../packages/payment-types/in_app_alert/README.md)
+- [Session refresh with idempotent delivery](../contracts/receipt_chain/session_refresh/README.md)
 - [Webhook delivery step-up](../developer-portal/README.md#webhook-delivery-behind-step-up-webauthn)
 - [Worker service tokens and mutual TLS](security/service-tokens.md)
 - [Verification quotas](security/verification-quotas.md)
 - [SMS fallback with a single clock abstraction](../ml-service/app/SMS_fallback/README.md)
+- [Merchant onboarding for high-volume tenants](../backend/src/routes/merchant_onboarding/README.md)
+- [Chargeback record with staged rollout](../ml-service/app/chargeback_record/README.md)
 - [Request and data hardening](security/request-hardening.md)
 - [AML transaction monitoring](AML_TRANSACTION_MONITORING.md)
 - [Sanctions screening](SANCTIONS_SCREENING.md)

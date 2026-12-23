@@ -33,6 +33,8 @@ import { webhookHandlersRouter } from './routes/webhookHandlers.js';
 import { webhookJsonParser } from './middleware/webhookVerification.js';
 import { createDirectDebitMandateRouter } from './webhooks/direct_debit_mandate/router.js';
 import { createLoyaltyCreditRouter } from './middleware/loyalty_credit.js';
+import { createPayoutQueueWebhookRouter } from './webhooks/payout_queue.js';
+import { createQuotaSnapshotRouter } from './routes/quota_snapshot/index.js';
 import { serviceAuthentication } from './middleware/serviceAuth.js';
 import { startJobs, getJobScheduler } from './jobs/index.js';
 import { batchProcessor } from './services/batch.js';
@@ -124,6 +126,7 @@ import { escrowRouter } from './routes/escrow.js';
 import { fxRouter } from './routes/fx.js';
 import { crossBorderRouter } from './routes/cross-border.js';
 import { multisigRouter } from './routes/multisig.js';
+import { MERCHANT_DASHBOARD_METRIC_PATH, merchantDashboardMetricRoutes } from './merchant_dashboard_metric/index.js';
 import { fiatPaymentsRouter } from './routes/fiat-payments.js';
 import { paymentLinksRouter } from './routes/payment-links.js';
 import { taxRouter } from './routes/tax.js';
@@ -323,6 +326,10 @@ const apiV1Router = createApiV1Router({ invoiceLimiter });
 app.use('/api/v1', ipAllowlistMiddleware(), apiV1Router);
 
 app.use('/api/v1/notifications', notificationsRouter);
+// Payout queue admission from the edge worker (#1790); rules shared with contracts/batch_payout/payout_queue.
+app.use('/api/v1/payout-queue', createPayoutQueueWebhookRouter().router);
+// Versioned provider quota snapshot for the developer portal (#1792).
+app.use('/api/v1/quota/snapshot', createQuotaSnapshotRouter());
 app.use('/api/v1/instamojo', instamojoRouter);
 app.use('/api/v1/razorpay', razorpayRouter);
 app.use('/api/v1/audit', auditRouter);
@@ -335,6 +342,7 @@ app.use('/api/v1/nano', nanoRouter);
 app.use('/api/v1/gdpr', gdprRouter);
 app.use('/api/v1/escrow', escrowRouter);
 app.use('/api/v1/multisig', multisigRouter);
+app.use(MERCHANT_DASHBOARD_METRIC_PATH, merchantDashboardMetricRoutes);
 app.use('/api/v1/webhooks', webhooksRouter);
 app.use('/api/v1/webhooks', webhooksDlqRouter);
 app.use('/api/v1/api-versions', apiVersionsRouter);

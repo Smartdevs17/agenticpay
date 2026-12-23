@@ -1,0 +1,20 @@
+// Prisma schema slice for subscription plan scheduled retries (#1740)
+
+model SubscriptionPlanRetrySchedule {
+  id              String   @id @default(cuid())
+  planId          String   @unique
+  attempt         Int      @default(0)
+  maxAttempts     Int      @default(5)
+  status          String   // scheduled | retrying | succeeded | exhausted | cancelled
+  nextRetryAt     DateTime?
+  lastAttemptAt   DateTime
+  lastErrorCode   String?
+  initialDelaySec Int      @default(300)
+  maxDelaySec     Int      @default(86400)
+  backoffFactor   Float    @default(2.0)
+  strategy        String   @default("exponential")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status, nextRetryAt])
+}

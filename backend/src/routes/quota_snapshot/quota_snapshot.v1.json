@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-19T10:00:00.000Z",
+  "providers": [
+    {
+      "providerId": "solana",
+      "hourly": { "used": 300, "limit": 300, "remaining": 0, "resetsAt": "2026-12-19T10:30:00.000Z" },
+      "daily": { "used": 4000, "limit": 7200, "remaining": 3200, "resetsAt": "2026-12-20T09:30:00.000Z" },
+      "burst": { "remaining": 0, "limit": 10 },
+      "status": "exhausted"
+    },
+    {
+      "providerId": "stellar",
+      "hourly": { "used": 420, "limit": 500, "remaining": 80, "resetsAt": "2026-12-19T10:30:00.000Z" },
+      "daily": { "used": 5000, "limit": 10000, "remaining": 5000, "resetsAt": "2026-12-20T09:30:00.000Z" },
+      "burst": { "remaining": 25, "limit": 25 },
+      "status": "near_limit"
+    },
+    {
+      "providerId": "stripe",
+      "hourly": { "used": 10, "limit": 1000, "remaining": 990, "resetsAt": "2026-12-19T10:30:00.000Z" },
+      "daily": { "used": 10, "limit": 20000, "remaining": 19990, "resetsAt": "2026-12-20T09:30:00.000Z" },
+      "burst": { "remaining": 48, "limit": 50 },
+      "status": "ok"
+    }
+  ]
+}

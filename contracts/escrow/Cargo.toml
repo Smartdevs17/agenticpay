@@ -1,0 +1,9 @@
+[package]
+name = "agenticpay-escrow-fsm"
+version = "0.1.0"
+edition = "2021"
+authors = ["AgenticPay Team"]
+description = "Canonical no_std escrow state machine with explicit transition guards"
+
+[lib]
+crate-type = ["rlib"]

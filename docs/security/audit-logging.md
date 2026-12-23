@@ -68,4 +68,4 @@ The outcome participates in the entry hash, so tampering with it breaks
 - `GET /api/v1/audit/export/csv` — includes an `Outcome` column
 
 Sensitive request bodies are sanitized before storage: `password`, `token`,
-`apiKey`, `secret`, `creditCard`, and `ssn` are replaced with `[REDACTED]`.
+`refreshToken`, `apiKey`, `secret`, `creditCard`, and `ssn` are replaced with `[REDACTED]`.
