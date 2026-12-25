@@ -110,6 +110,17 @@ describe('edge routing for the merchant dashboard metric', () => {
 });
 
 describe('edge routing for credential vault entry', () => {
+  it('keeps the edge authentication error for the vault non-cacheable', async () => {
+    const { env, backend } = setup();
+    const req = new Request('https://edge.test/api/v1/credential-vault/availability');
+
+    const response = await worker.fetch(req, env);
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(backend).not.toHaveBeenCalled();
+  });
+
   it('forwards authenticated, idempotent entry requests and preserves no-store', async () => {
     const { env, backend } = setup();
     backend.mockImplementation(async () => new Response(
