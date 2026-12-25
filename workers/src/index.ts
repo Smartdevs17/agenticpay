@@ -81,6 +81,17 @@ const PUBLIC_PATHS = [
   '/api/v1/cold-start/warmup',
 ];
 
+function createRouteErrorResponse(
+  path: string,
+  options: { code?: string; message: string; status: number; details?: unknown; requestId?: string; retryAfter?: number },
+): Response {
+  const response = createEdgeErrorResponse(options);
+  if (path.startsWith('/api/v1/credential-vault/')) {
+    response.headers.set('Cache-Control', 'no-store');
+  }
+  return response;
+}
+
 const CACHE_CONTROL = {
   public: 'public, max-age=60, s-maxage=60',
   private: 'private, max-age=0',
@@ -381,7 +392,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
   // ── Bot detection ───────────────────────────────────────────────────────────
   const isBot = isBotUserAgent(request.headers.get('user-agent') ?? '');
   if (isBot && !path.startsWith('/sitemap')) {
-    return createEdgeErrorResponse({
+    return createRouteErrorResponse(path, {
       code: 'ERR_AUTH_FORBIDDEN',
       message: 'Forbidden',
       status: 403,
@@ -447,7 +458,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
   );
 
   if (!isPublicPath && !userId) {
-    return createEdgeErrorResponse({
+    return createRouteErrorResponse(path, {
       code: 'ERR_AUTH_UNAUTHENTICATED',
       message: 'Authentication required',
       status: 401,
@@ -528,7 +539,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
       },
     });
   } catch (error) {
-    return createEdgeErrorResponse({
+    return createRouteErrorResponse(path, {
       code: 'ERR_BLOCKCHAIN_TRANSACTION_FAILED',
       message: 'Failed to process request',
       status: 502,
