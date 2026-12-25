@@ -166,6 +166,15 @@ function getHandler(routeKey: string): RouteHandler {
     return handler;
   }
 
+  if (routeKey === 'credential-vault-entry') {
+    const handler: RouteHandler = async (request, env, url, userId) => {
+      const { handleCredentialVaultEntry } = await import('./handlers/credential_vault_entry/index');
+      return handleCredentialVaultEntry(request, env, url, userId);
+    };
+    handlerCache.set(routeKey, handler);
+    return handler;
+  }
+
   if (routeKey === 'provider-failover') {
     const handler: RouteHandler = async (request, env, _url, userId, roles) => {
       const { handleProviderFailoverToken } = await import('./handlers/provider_failover/index');
@@ -208,7 +217,7 @@ function classifyRoute(path: string): string {
   if (path.startsWith('/api/v1/cold-start')) return 'cold-start';
   if (path === '/api/v1/refund-workflow') return 'refund-workflow';
   if (path === '/api/v1/risk-score/sign') return 'risk-score';
-  if (path === '/api/v1/provider-failover/token') return 'provider-failover';
+  if (path.startsWith('/api/v1/credential-vault/')) return 'credential-vault-entry';\n  if (path === '/api/v1/provider-failover/token') return 'provider-failover';
   if (path === '/api/v1/merchant-dashboard-metric') return 'merchant-dashboard-metric';
   if (path.startsWith('/api/v1/verification')) return 'verification';
   if (path.startsWith('/api/v1/invoice')) return 'invoice';
@@ -514,7 +523,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
         'X-RateLimit-Remaining': String(rateLimitResult.remaining),
         'Access-Control-Allow-Origin': '*',
         // Only the merchant dashboard route keeps its handler's no-store, Allow and trace ID.
-        ...(routeKey === 'merchant-dashboard-metric' ? preservedHandlerHeaders(apiResponse) : {}),
+        ...(['merchant-dashboard-metric', 'credential-vault-entry'].includes(routeKey) ? preservedHandlerHeaders(apiResponse) : {}),
       },
     });
   } catch (error) {
