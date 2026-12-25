@@ -217,7 +217,8 @@ function classifyRoute(path: string): string {
   if (path.startsWith('/api/v1/cold-start')) return 'cold-start';
   if (path === '/api/v1/refund-workflow') return 'refund-workflow';
   if (path === '/api/v1/risk-score/sign') return 'risk-score';
-  if (path.startsWith('/api/v1/credential-vault/')) return 'credential-vault-entry';\n  if (path === '/api/v1/provider-failover/token') return 'provider-failover';
+  if (path.startsWith('/api/v1/credential-vault/')) return 'credential-vault-entry';
+  if (path === '/api/v1/provider-failover/token') return 'provider-failover';
   if (path === '/api/v1/merchant-dashboard-metric') return 'merchant-dashboard-metric';
   if (path.startsWith('/api/v1/verification')) return 'verification';
   if (path.startsWith('/api/v1/invoice')) return 'invoice';
