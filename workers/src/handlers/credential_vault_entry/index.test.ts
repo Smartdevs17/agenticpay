@@ -57,7 +57,7 @@ describe('credential vault edge handler', () => {
   });
 
   it('rejects missing authentication without contacting the backend', async () => {
-    const fetchMock = vi.fn();
+    const fetchMock = vi.fn(async (_input: string | Request, _init?: RequestInit) => Response.json({}));
     vi.stubGlobal('fetch', fetchMock);
     const req = new Request('https://edge.test/api/v1/credential-vault/availability');
 
@@ -80,7 +80,7 @@ describe('credential vault edge handler', () => {
   });
 
   it('fails closed with a non-cacheable response when the backend is unavailable', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('backend unavailable'); }));
+    vi.stubGlobal('fetch', vi.fn(async (_input: string | Request, _init?: RequestInit) => { throw new Error('backend unavailable'); }));
     const req = request('/api/v1/credential-vault/entries');
 
     const response = await handleCredentialVaultEntry(req, env, new URL(req.url), 'user-1');
