@@ -110,6 +110,25 @@ describe('edge routing for the merchant dashboard metric', () => {
 });
 
 describe('edge routing for credential vault entry', () => {
+  it('allows browser preflight for the required idempotency and request-id headers', async () => {
+    const { env, backend } = setup();
+    const req = new Request('https://edge.test/api/v1/credential-vault/entries', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://merchant.example',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'authorization, content-type, idempotency-key, x-request-id',
+      },
+    });
+
+    const response = await worker.fetch(req, env);
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get('access-control-allow-headers')).toContain('Idempotency-Key');
+    expect(response.headers.get('access-control-allow-headers')).toContain('X-Request-Id');
+    expect(backend).not.toHaveBeenCalled();
+  });
+
   it('keeps the edge authentication error for the vault non-cacheable', async () => {
     const { env, backend } = setup();
     const req = new Request('https://edge.test/api/v1/credential-vault/availability');
