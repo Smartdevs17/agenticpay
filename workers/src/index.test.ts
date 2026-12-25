@@ -109,6 +109,44 @@ describe('edge routing for the merchant dashboard metric', () => {
   });
 });
 
+describe('edge routing for credential vault entry', () => {
+  it('forwards authenticated, idempotent entry requests and preserves no-store', async () => {
+    const { env, backend } = setup();
+    backend.mockImplementation(async () => new Response(
+      JSON.stringify({ data: { id: 'entry-1', replayed: false } }),
+      { status: 201, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } },
+    ));
+    const body = JSON.stringify({
+      provider: 'stripe',
+      name: 'secret_key',
+      kind: 'secret_key',
+      value: 'test-secret-value-123',
+    });
+    const req = new Request('https://edge.test/api/v1/credential-vault/entries', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'entry-key-00000001',
+        'X-Request-Id': 'request-123',
+      },
+      body,
+    });
+
+    const response = await worker.fetch(req, env);
+
+    expect(response.status).toBe(201);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(backend).toHaveBeenCalledOnce();
+    const [, init] = backend.mock.calls[0];
+    const forwarded = new Headers(init?.headers);
+    expect(forwarded.get('authorization')).toBe(`Bearer ${token}`);
+    expect(forwarded.get('idempotency-key')).toBe('entry-key-00000001');
+    expect(forwarded.get('x-request-id')).toBe('request-123');
+    expect(init?.body).toBe(body);
+  });
+});
+
 describe('edge routing for session refresh', () => {
   const family = { familyId: 'fam-1', userId: 'user-1', tenantId: 'tenant-1' };
   const refresh = (path = '/api/v1/auth/refresh') =>
