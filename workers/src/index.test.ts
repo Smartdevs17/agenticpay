@@ -143,7 +143,7 @@ describe('edge routing for credential vault entry', () => {
     expect(forwarded.get('authorization')).toBe(`Bearer ${token}`);
     expect(forwarded.get('idempotency-key')).toBe('entry-key-00000001');
     expect(forwarded.get('x-request-id')).toBe('request-123');
-    expect(init?.body).toBe(body);
+    expect(await new Response(init?.body ?? null).text()).toBe(body);
   });
 });
 
