@@ -90,6 +90,7 @@ Use this page as the entry point for the repository's maintained guides. API-spe
 - [SMS fallback with a single clock abstraction](../ml-service/app/SMS_fallback/README.md)
 - [Merchant onboarding for high-volume tenants](../backend/src/routes/merchant_onboarding/README.md)
 - [Chargeback record with staged rollout](../ml-service/app/chargeback_record/README.md)
+- [Fraud signal with graceful degradation](../ml-service/app/fraud_signal/README.md)
 - [Request and data hardening](security/request-hardening.md)
 - [AML transaction monitoring](AML_TRANSACTION_MONITORING.md)
 - [Sanctions screening](SANCTIONS_SCREENING.md)
