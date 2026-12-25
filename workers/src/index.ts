@@ -84,8 +84,9 @@ const PUBLIC_PATHS = [
 function createRouteErrorResponse(
   path: string,
   options: { code?: string; message: string; status: number; details?: unknown; requestId?: string; retryAfter?: number },
+  extraHeaders: Record<string, string> = {},
 ): Response {
-  const response = createEdgeErrorResponse(options);
+  const response = createEdgeErrorResponse(options, extraHeaders);
   if (path.startsWith('/api/v1/credential-vault/')) {
     response.headers.set('Cache-Control', 'no-store');
   }
@@ -420,7 +421,8 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
   );
 
   if (!rateLimitResult.allowed) {
-    return createEdgeErrorResponse(
+    return createRouteErrorResponse(
+      path,
       {
         code: 'ERR_RATE_LIMIT_EXCEEDED',
         message: 'Too many requests',
@@ -430,7 +432,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
       {
         'X-RateLimit-Remaining': '0',
         'X-RateLimit-Reset': String(Math.ceil(rateLimitResult.resetAt / 1000)),
-      }
+      },
     );
   }
 
@@ -557,7 +559,7 @@ export default {
     try {
       return await handleRequest(request, env, ctx);
     } catch (error) {
-      return createEdgeErrorResponse({
+      return createRouteErrorResponse(new URL(request.url).pathname, {
         code: 'ERR_INTERNAL',
         message: 'Edge worker error',
         status: 500,
