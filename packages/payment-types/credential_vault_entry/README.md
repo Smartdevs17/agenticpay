@@ -12,6 +12,9 @@ through one validated endpoint. The endpoint is rolled out behind the
   dependencies, so clients can validate a form with the same rules.
 - Backend: `backend/src/middleware/credential_vault_entry.ts`, mounted at
   `/api/v1/credential-vault` in `backend/src/index.ts`.
+- Edge: `workers/src/handlers/credential_vault_entry/index.ts` forwards the
+  authenticated bearer token, `Idempotency-Key` and request id to the backend.
+  The edge and backend both mark vault responses `Cache-Control: no-store`.
 
 ## Endpoints
 
