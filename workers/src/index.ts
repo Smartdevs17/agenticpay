@@ -536,7 +536,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
         'X-Cache': 'MISS',
         'X-RateLimit-Remaining': String(rateLimitResult.remaining),
         'Access-Control-Allow-Origin': '*',
-        // Only the merchant dashboard route keeps its handler's no-store, Allow and trace ID.
+        // Sensitive edge handlers keep their no-store and explicitly allowed response headers.
         ...(['merchant-dashboard-metric', 'credential-vault-entry'].includes(routeKey) ? preservedHandlerHeaders(apiResponse) : {}),
       },
     });
