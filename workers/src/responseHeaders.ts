@@ -1,4 +1,4 @@
-const PASSED_THROUGH = ['Allow', 'X-Trace-Id'];
+const PASSED_THROUGH = ['Allow', 'X-Trace-Id', 'X-Request-Id'];
 
 /**
  * Headers from a route handler's response that the edge keeps when it rebuilds

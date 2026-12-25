@@ -238,6 +238,7 @@ app.use(
     allowedHeaders: [
       'Content-Type',
       'Authorization',
+      'Idempotency-Key',
       'X-Trace-Id',
       REQUEST_ID_HEADER,
       'API-Version',

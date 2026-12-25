@@ -81,6 +81,18 @@ const PUBLIC_PATHS = [
   '/api/v1/cold-start/warmup',
 ];
 
+function createRouteErrorResponse(
+  path: string,
+  options: { code?: string; message: string; status: number; details?: unknown; requestId?: string; retryAfter?: number },
+  extraHeaders: Record<string, string> = {},
+): Response {
+  const response = createEdgeErrorResponse(options, extraHeaders);
+  if (path.startsWith('/api/v1/credential-vault/')) {
+    response.headers.set('Cache-Control', 'no-store');
+  }
+  return response;
+}
+
 const CACHE_CONTROL = {
   public: 'public, max-age=60, s-maxage=60',
   private: 'private, max-age=0',
@@ -166,6 +178,15 @@ function getHandler(routeKey: string): RouteHandler {
     return handler;
   }
 
+  if (routeKey === 'credential-vault-entry') {
+    const handler: RouteHandler = async (request, env, url, userId) => {
+      const { handleCredentialVaultEntry } = await import('./handlers/credential_vault_entry/index');
+      return handleCredentialVaultEntry(request, env, url, userId);
+    };
+    handlerCache.set(routeKey, handler);
+    return handler;
+  }
+
   if (routeKey === 'provider-failover') {
     const handler: RouteHandler = async (request, env, _url, userId, roles) => {
       const { handleProviderFailoverToken } = await import('./handlers/provider_failover/index');
@@ -208,6 +229,7 @@ function classifyRoute(path: string): string {
   if (path.startsWith('/api/v1/cold-start')) return 'cold-start';
   if (path === '/api/v1/refund-workflow') return 'refund-workflow';
   if (path === '/api/v1/risk-score/sign') return 'risk-score';
+  if (path.startsWith('/api/v1/credential-vault/')) return 'credential-vault-entry';
   if (path === '/api/v1/provider-failover/token') return 'provider-failover';
   if (path === '/api/v1/merchant-dashboard-metric') return 'merchant-dashboard-metric';
   if (path.startsWith('/api/v1/verification')) return 'verification';
@@ -337,7 +359,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
       headers: {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Api-Key',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Api-Key, Idempotency-Key, X-Request-Id',
       },
     });
   }
@@ -371,7 +393,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
   // ── Bot detection ───────────────────────────────────────────────────────────
   const isBot = isBotUserAgent(request.headers.get('user-agent') ?? '');
   if (isBot && !path.startsWith('/sitemap')) {
-    return createEdgeErrorResponse({
+    return createRouteErrorResponse(path, {
       code: 'ERR_AUTH_FORBIDDEN',
       message: 'Forbidden',
       status: 403,
@@ -399,7 +421,8 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
   );
 
   if (!rateLimitResult.allowed) {
-    return createEdgeErrorResponse(
+    return createRouteErrorResponse(
+      path,
       {
         code: 'ERR_RATE_LIMIT_EXCEEDED',
         message: 'Too many requests',
@@ -409,7 +432,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
       {
         'X-RateLimit-Remaining': '0',
         'X-RateLimit-Reset': String(Math.ceil(rateLimitResult.resetAt / 1000)),
-      }
+      },
     );
   }
 
@@ -437,7 +460,7 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
   );
 
   if (!isPublicPath && !userId) {
-    return createEdgeErrorResponse({
+    return createRouteErrorResponse(path, {
       code: 'ERR_AUTH_UNAUTHENTICATED',
       message: 'Authentication required',
       status: 401,
@@ -513,12 +536,12 @@ async function handleRequest(request: Request, env: Env, ctx?: ExecutionContext)
         'X-Cache': 'MISS',
         'X-RateLimit-Remaining': String(rateLimitResult.remaining),
         'Access-Control-Allow-Origin': '*',
-        // Only the merchant dashboard route keeps its handler's no-store, Allow and trace ID.
-        ...(routeKey === 'merchant-dashboard-metric' ? preservedHandlerHeaders(apiResponse) : {}),
+        // Sensitive edge handlers keep their no-store and explicitly allowed response headers.
+        ...(['merchant-dashboard-metric', 'credential-vault-entry'].includes(routeKey) ? preservedHandlerHeaders(apiResponse) : {}),
       },
     });
   } catch (error) {
-    return createEdgeErrorResponse({
+    return createRouteErrorResponse(path, {
       code: 'ERR_BLOCKCHAIN_TRANSACTION_FAILED',
       message: 'Failed to process request',
       status: 502,
@@ -536,7 +559,7 @@ export default {
     try {
       return await handleRequest(request, env, ctx);
     } catch (error) {
-      return createEdgeErrorResponse({
+      return createRouteErrorResponse(new URL(request.url).pathname, {
         code: 'ERR_INTERNAL',
         message: 'Edge worker error',
         status: 500,
