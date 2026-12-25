@@ -45,7 +45,7 @@ describe('credential vault edge handler', () => {
   });
 
   it('proxies availability as GET and never makes the response cacheable', async () => {
-    const fetchMock = vi.fn(async () => Response.json({ data: { enabled: false } }));
+    const fetchMock = vi.fn(async (_input: string | Request, _init?: RequestInit) => Response.json({ data: { enabled: false } }));
     vi.stubGlobal('fetch', fetchMock);
     const req = request('/api/v1/credential-vault/availability', 'GET');
 
