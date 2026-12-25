@@ -178,6 +178,13 @@ export function createCredentialVaultEntryRouter(options: CredentialVaultEntryOp
   };
 
   const router = Router();
+  // Credential entry responses contain operational metadata for a secret-bearing
+  // request. Do not allow browsers, proxies or shared caches to retain them.
+  router.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
   router.use(authenticate);
 
   router.get('/availability', (req: Request, res: Response) => {
