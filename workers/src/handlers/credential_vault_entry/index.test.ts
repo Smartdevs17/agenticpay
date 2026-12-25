@@ -41,7 +41,7 @@ describe('credential vault edge handler', () => {
     expect(headers.get('idempotency-key')).toBe('entry-key-00000001');
     expect(headers.get('x-request-id')).toBe('request-123');
     expect(headers.get('x-real-ip')).toBe('203.0.113.10');
-    expect(init?.body).toBe(body);
+    expect(await new Response(init?.body ?? null).text()).toBe(body);
   });
 
   it('proxies availability as GET and never makes the response cacheable', async () => {
