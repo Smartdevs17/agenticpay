@@ -54,6 +54,9 @@
 | QUICKBOOKS_REALM_ID | QuickBooks company (realm) id | - | No |
 | QUICKBOOKS_API_URL | QuickBooks Accounting API base URL | https://quickbooks.api.intuit.com/v3/company/:realmId | No |
 | QUICKBOOKS_DEFAULT_ITEM_ID | Default QuickBooks item used on invoice lines | - | No |
+| MERCHANT_ONBOARDING_ROUTING_KEYS | Every key still trusted to verify merchant onboarding routing tables, as `kid:base64secret` pairs (min 32-byte secrets). See [contracts/receipt_chain/merchant_onboarding/RUNBOOK.md](./contracts/receipt_chain/merchant_onboarding/RUNBOOK.md) | - | Prod |
+| MERCHANT_ONBOARDING_ROUTING_ACTIVE_KID | Key new merchant onboarding routing tables are signed with; must be listed in MERCHANT_ONBOARDING_ROUTING_KEYS | - | Prod |
+| MERCHANT_ONBOARDING_ROUTING_TABLE | JSON of the published, signed jurisdictional routing table merchant launches are routed against; a missing or unverifiable table fails closed with 503 | - | Prod |
 
 ## Frontend
 

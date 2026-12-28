@@ -292,6 +292,11 @@ test-session-refresh: ## Test session refresh: shared contract, edge job, token 
 		$(CURDIR)/workers/src/jobs/session_refresh/index.test.ts \
 		$(CURDIR)/workers/src/index.test.ts
 
+.PHONY: test-merchant-onboarding-routing
+test-merchant-onboarding-routing: ## Test jurisdictional merchant onboarding launch routing: signed contract and backend service
+	$(NPM) --prefix backend run test -- src/lib/merchant_onboarding.test.ts
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/contracts/receipt_chain/merchant_onboarding/index.test.ts
 .PHONY: test-credential-vault-entry
 test-credential-vault-entry: ## Test credential vault entry backend and edge routing
 	$(NPM) --prefix backend run test -- src/middleware/__tests__/credential_vault_entry.test.ts
