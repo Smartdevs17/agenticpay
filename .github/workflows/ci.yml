@@ -44,6 +44,7 @@ jobs:
       developer-portal: ${{ steps.filter.outputs['developer-portal'] }}
       merchant-dashboard-metric: ${{ steps.filter.outputs['merchant-dashboard-metric'] }}
       session-refresh: ${{ steps.filter.outputs['session-refresh'] }}
+      'credential-vault-entry': ${{ steps.filter.outputs['credential-vault-entry'] }}
       contracts: ${{ steps.filter.outputs.contracts }}
       tooling:   ${{ steps.filter.outputs.tooling }}
     steps:
@@ -64,6 +65,12 @@ jobs:
               - 'backend/src/merchant_dashboard_metric/**'
               - 'workers/src/*.ts'
               - 'workers/src/handlers/merchant_dashboard_metric*'
+            credential-vault-entry:
+              - 'backend/src/middleware/credential_vault_entry.ts'
+              - 'backend/src/middleware/__tests__/credential_vault_entry.test.ts'
+              - 'workers/src/index.ts'
+              - 'workers/src/index.test.ts'
+              - 'workers/src/handlers/credential_vault_entry/**'
             session-refresh:
               - 'workers/src/*.ts'
               - 'workers/src/jobs/session_refresh/**'
@@ -424,6 +431,29 @@ jobs:
 
       - name: Test the backend module and the edge worker
         run: make test-merchant-dashboard-metric
+
+  # ── Credential vault entry (#1759) ───────────────────────────────────────
+  credential-vault-entry:
+    needs: changes
+    if: ${{ needs.changes.outputs['credential-vault-entry'] == 'true' }}
+    name: Credential vault entry (Node.js 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install root workspace
+        run: npm ci --ignore-scripts --prefer-offline
+
+      - name: Test backend and edge credential vault entry
+        run: make test-credential-vault-entry
 
   # ── Session refresh (#1754) ───────────────────────────────────────────────
   session-refresh:

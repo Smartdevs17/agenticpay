@@ -292,6 +292,13 @@ test-session-refresh: ## Test session refresh: shared contract, edge job, token 
 		$(CURDIR)/workers/src/jobs/session_refresh/index.test.ts \
 		$(CURDIR)/workers/src/index.test.ts
 
+.PHONY: test-credential-vault-entry
+test-credential-vault-entry: ## Test credential vault entry backend and edge routing
+	$(NPM) --prefix backend run test -- src/middleware/__tests__/credential_vault_entry.test.ts
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/workers/src/handlers/credential_vault_entry/index.test.ts \
+		$(CURDIR)/workers/src/index.test.ts
+
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down
 	$(call require,$(DOCKER),install Docker Desktop or Docker Engine)
