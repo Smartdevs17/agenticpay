@@ -12,6 +12,11 @@ through one validated endpoint. The endpoint is rolled out behind the
   dependencies, so clients can validate a form with the same rules.
 - Backend: `backend/src/middleware/credential_vault_entry.ts`, mounted at
   `/api/v1/credential-vault` in `backend/src/index.ts`.
+- Edge: `workers/src/handlers/credential_vault_entry/index.ts` forwards the
+  authenticated bearer token, `Idempotency-Key` and request id to the backend.
+  The edge and backend both mark vault responses `Cache-Control: no-store`.
+  Browser preflight permits the required `Idempotency-Key` and optional
+  `X-Request-Id` headers.
 
 ## Endpoints
 
@@ -94,3 +99,7 @@ name and kind. The vault itself also writes `provider_credential.create` /
 
 - `packages/payment-types/credential_vault_entry/index.test.ts`
 - `backend/src/middleware/__tests__/credential_vault_entry.test.ts`
+- `workers/src/handlers/credential_vault_entry/index.test.ts`
+- `workers/src/index.test.ts` (edge routing and CORS preflight)
+
+Run the focused suites with `make test-credential-vault-entry`.

@@ -1,0 +1,38 @@
+// Prisma schema slice for public API refund workflow (#1716)
+
+model RefundWorkflowRecord {
+  id             String    @id @default(cuid())
+  refundId       String    @unique
+  paymentId      String
+  merchantId     String
+  idempotencyKey String    @unique
+  amountMinor    String    // Lossless positive integer minor units (e.g. cents / stroops)
+  currency       String    // ISO-4217 3-letter uppercase currency code
+  reason         String
+  status         String    // requested | approved | processing | succeeded | failed | cancelled
+  providerRef    String?
+  failureCode    String?
+  failureMessage String?
+  approvedBy     String?
+  approvedAt     DateTime?
+  settledAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([paymentId, status])
+  @@index([merchantId, createdAt])
+  @@index([status, updatedAt])
+}
+
+model RefundWorkflowAuditEvent {
+  id         String   @id @default(cuid())
+  refundId   String
+  fromStatus String?
+  toStatus   String
+  actor      String
+  reason     String?
+  eventId    String?
+  occurredAt DateTime @default(now())
+
+  @@index([refundId, occurredAt])
+}

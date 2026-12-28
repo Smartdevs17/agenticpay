@@ -297,6 +297,12 @@ test-merchant-onboarding-routing: ## Test jurisdictional merchant onboarding lau
 	$(NPM) --prefix backend run test -- src/lib/merchant_onboarding.test.ts
 	$(NPM) --prefix developer-portal exec -- vitest run \
 		$(CURDIR)/contracts/receipt_chain/merchant_onboarding/index.test.ts
+.PHONY: test-credential-vault-entry
+test-credential-vault-entry: ## Test credential vault entry backend and edge routing
+	$(NPM) --prefix backend run test -- src/middleware/__tests__/credential_vault_entry.test.ts
+	$(NPM) --prefix developer-portal exec -- vitest run \
+		$(CURDIR)/workers/src/handlers/credential_vault_entry/index.test.ts \
+		$(CURDIR)/workers/src/index.test.ts
 
 .PHONY: test-integration
 test-integration: ## Run integration tests in docker, then tear the stack down

@@ -87,6 +87,8 @@ describe('credential vault entry behind the credential-vault-entry flag', () => 
     const h = await start();
     const response = await post(h, entry, { 'x-request-id': 'req-1' });
     expect(response.status).toBe(201);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('pragma')).toBe('no-cache');
     const text = await response.text();
     expect(text).not.toContain(SECRET);
     const { data } = JSON.parse(text);
