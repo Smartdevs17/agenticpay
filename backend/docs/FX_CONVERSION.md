@@ -84,8 +84,8 @@ either:
   into the shared singleton.
 
 ```ts
-const fetchFromExchangerateHost: RateFetcher = async (base, quote) => {
-  const res = await fetch(`https://api.exchangerate.host/convert?from=${base}&to=${quote}`);
+const fetchFromEcbRates: RateFetcher = async (base, quote) => {
+  const res = await fetch(`https://allratestoday.com/api/compat/exchangerate-host/convert?from=${base}&to=${quote}`);
   const json = await res.json();
   return json.result;
 };
